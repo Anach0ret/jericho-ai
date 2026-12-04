@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from jericho.core.services.phrase_deadline import PhraseDeadline
 from jericho.core.tools.deadline import Deadline, ToolTimeout
-from jericho.core.tools.private import PrivateFields
+from jericho.core.tools.material import ResultLabels
 from jericho.core.tools.request import ToolRequest
 from jericho.core.tools.result import ToolRefusal, ToolResult
 from jericho.core.tools.session import CallSession
@@ -115,7 +115,7 @@ class ToolDispatcher:
         оказаться сам текст (`ValueError(f"… {message}")`), поэтому в журнал идут только вид ошибки и строки кода
         (ревью П1 №1; скрытые — ревью 111, этап 3, №2).
         """
-        data = {"tool": tool.name, "params": PrivateFields(tool.masked).mask(arguments), "result": result.to_dict()}
+        data = {"tool": tool.name, "params": tool.shown(arguments), "result": result.to_dict()}
         if not tool.masked:
             logger.exception("tool", extra={"data": data})
             return
@@ -128,11 +128,19 @@ class ToolDispatcher:
         if self._policy is not None:
             self._policy.admit(call)
         result = call.tool.execute(request)
-        if call.tool.private and result.ok:
-            call.session.read_private()
-        if call.tool.local and result.ok:
-            call.session.read_local()
+        if result.ok or result.labels is not None:
+            self._release(call, result.labels or ResultLabels())
         return result
+
+    def _release(self, call: ToolCall, labels: ResultLabels) -> None:
+        """Ответ уходит модели: метки выдачи проверяет политика (личное — только доверенной), затем фраза помечается
+        «читала личное» или «читала файлы» — по ручке или по меткам ответа (только строже)."""
+        if self._policy is not None:
+            self._policy.release(labels)
+        if call.tool.private or labels.private:
+            call.session.read_private()
+        if call.tool.local or labels.local:
+            call.session.read_local()
 
     def _request(self, call: ToolCall) -> ToolRequest:
         """Параметры от модели → проверенный запрос. Не прошли проверку — отказ со списком «поле — что не так»."""

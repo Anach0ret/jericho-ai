@@ -1,6 +1,6 @@
 [project]
 name = "jericho-ai"
-version = "0.68.0"
+version = "0.79.2"
 description = "Каркас для ассистентов: модель получает набор действий, каждое проходит проверки в коде и остаётся в журнале"
 authors = [
     { name = "Anach0ret" }
@@ -17,11 +17,14 @@ dependencies = [
     "pyyaml>=6.0.3",
     "send2trash>=1.8",
     "psutil>=7.1",
+    "snowballstemmer>=3.0",       # основы слов: короткое имя задачи во фразе в любом падеже («для лекции» → «лекция»)
 ]
 
 [project.optional-dependencies]
 claude = ["mcp>=2.3.0"]      # бэкенд «программа claude»: сервер ручек
 codex = ["mcp>=2.3.0"]       # бэкенд «программа codex»: тот же сервер ручек
+mcp-client = ["mcp>=2.3.0"]  # модуль `mcp_client`: инструменты внешних MCP-серверов — ручками
+mcp-google = ["mcp>=2.3.0", "google-auth-oauthlib>=1.2", "requests>=2.32"]   # он же с входом через Google (почта, календарь, Диск)
 anthropic = ["anthropic>=0.70"]   # бэкенд «Anthropic API»: модель по ключу
 openai = ["openai>=2.0"]         # бэкенд «совместимый с OpenAI»: OpenRouter, Ollama, любой такой адрес
 desktop = ["dbus-fast>=2.44", "keyring>=25.0"]   # рабочий стол: уведомления с кнопками по D-Bus, связка ключей
@@ -45,6 +48,8 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.1.1",
     "mcp>=2.3.0",
+    "google-auth-oauthlib>=1.2",
+    "requests>=2.32",
     "anthropic>=0.70",
     "openai>=2.0",
     "dbus-fast>=2.44",

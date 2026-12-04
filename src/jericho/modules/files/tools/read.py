@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field
 
 from jericho.core.tools.description import ToolDescription
+from jericho.core.tools.material import Coverage, Material
 from jericho.core.tools.request import ToolRequest
 from jericho.core.tools.result import ToolResult
 from jericho.core.tools.risk import Risk
@@ -210,7 +211,10 @@ class ReadFile(Tool[ReadFileRequest]):
         return ToolResult.success(
             path=place.shown(), text="\n".join(chosen), start=request.start, end=end, total_lines=len(all_lines),
             **self._next(request, end, len(all_lines), cut),
-        )
+        ).reading(Material(
+            "файл", str(place.path), Coverage(len(chosen) - (cut is not None), "строк", len(all_lines)),
+            (f"files:{shown(place.root.path)}",) if place.root.untrusted else (),
+        ))
 
     def _within_budget(self, lines: list[str]) -> tuple[list[str], int | None]:
         """Строки целиком, пока помещаются в предел. Одна огромная строка — её начало и сколько знаков взято:

@@ -29,15 +29,26 @@ class Journal:
     def __call__(self, call: ToolCall) -> ToolResult:
         started = time.perf_counter()
         result = self._handle(call)
-        params, answer = PrivateFields(call.tool.masked), PrivateFields(call.tool.private_in(result))
+        private_fields = (*call.tool.private, *call.tool.private_in(result))
+        labelled_private = result.labels is not None and result.labels.private
+        answer = self._answer(call, result, private_fields)
         logger.info("tool", extra={"data": {
             "tool": call.tool.name,
-            "params": params.mask(call.arguments),
+            "params": call.tool.shown(call.arguments),
             "result": {name: self._short(value) for name, value in answer.mask(result.to_dict()).items()},
             "ms": round((time.perf_counter() - started) * 1000, 1),
-            **({"private": True} if call.tool.private or answer else {}),
+            **({"private": True} if private_fields or labelled_private else {}),
         }})
         return result
+
+    @staticmethod
+    def _answer(call: ToolCall, result: ToolResult, private_fields: tuple[str, ...]) -> PrivateFields:
+        """Маска выдачи не делает локальный файл перепиской. Разрешение служебных полей явное;
+        личные поля имеют приоритет над ним, остальные защищённые данные скрыты по умолчанию."""
+        hidden = set(private_fields)
+        if result.labels is not None and result.labels.guarded:
+            hidden.update(key for key in result.data if key not in call.tool.journal_safe)
+        return PrivateFields(hidden)
 
     def _short(self, value: object) -> object:
         if isinstance(value, str) and len(value) > self.TEXT_LIMIT:

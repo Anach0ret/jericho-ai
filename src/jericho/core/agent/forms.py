@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from jericho.core.agent.entities import AgentReply, ReplyStatus
-from jericho.core.agent.model_reply import ModelReply
+from jericho.core.agent.model_reply import ModelReply, NamedModelReply
 from jericho.core.schema import schema_for_model
 
 
@@ -28,13 +28,16 @@ class ReplyForm(Protocol):
 
 
 class Brief:
-    """Короткая форма: статус и одна строка."""
+    """Короткая форма: статус и одна строка. `errand` — в попытке задачи: ещё и имя поручения (`NamedModelReply`)."""
+
+    def __init__(self, errand: bool = False) -> None:
+        self._model: type[ModelReply] = NamedModelReply if errand else ModelReply
 
     def schema(self) -> dict[str, Any]:
-        return ModelReply.json_schema()
+        return self._model.json_schema()
 
     def parse(self, structured: Mapping[str, object] | None) -> AgentReply:
-        return ModelReply.model_validate(structured).to_reply()
+        return self._model.model_validate(structured).to_reply()
 
 
 class ModelReport(BaseModel):
@@ -50,16 +53,30 @@ class ModelReport(BaseModel):
     )
 
 
+class NamedModelReport(ModelReport):
+    """Отчёт в попытке задачи: ещё и имя поручения (как `NamedModelReply`)."""
+
+    errand: str = Field(default="", max_length=40, description="Короткое имя этого поручения для человека: 1–2 слова, именительный падеж («видео», «лекция»). Пусто — если имя уже есть.")
+
+
 class Report:
     """Отчёт: статус, заголовок и текст. Заголовок видно сразу, текст идёт туда, куда проект отдаёт ответы."""
 
+    def __init__(self, errand: bool = False) -> None:
+        self._model: type[ModelReport] = NamedModelReport if errand else ModelReport
+
     def schema(self) -> dict[str, Any]:
-        return schema_for_model(ModelReport)
+        return schema_for_model(self._model)
 
     def parse(self, structured: Mapping[str, object] | None) -> AgentReply:
-        report = ModelReport.model_validate(structured)
+        report = self._model.model_validate(structured)
         options = tuple(report.options) if report.status == "clarify" else ()
-        return AgentReply(ReplyStatus(report.status), report.title, report.text, options=options)
+        named = report.errand.strip() if isinstance(report, NamedModelReport) else ""
+        return AgentReply(ReplyStatus(report.status), report.title, report.text, options=options, errand=named)
 
 
-REPLY_FORMS: Mapping[str, type[ReplyForm]] = {"brief": Brief, "report": Report}
+class MakeForm(Protocol):
+    def __call__(self, errand: bool = False) -> ReplyForm: ...
+
+
+REPLY_FORMS: Mapping[str, MakeForm] = {"brief": Brief, "report": Report}

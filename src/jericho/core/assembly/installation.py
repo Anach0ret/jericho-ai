@@ -38,6 +38,7 @@ class Installation:
     RUN_VARIABLE = Program.RUN_VARIABLE                # запуск, которому служит этот процесс: сервер ручек получает его от фразы
     UNATTENDED_VARIABLE = "JERICHO_UNATTENDED"         # «1» — рядом никого нет: спросить и подтвердить некому
     USER_VARIABLE = "JERICHO_USER"                     # чьё поручение: у каждого пользователя своё «да» и свой разговор
+    ERRAND_VARIABLE = "JERICHO_ERRAND"                 # какой задачи попытка: у каждой задачи свой сеанс (план 104 §10.1)
     USER_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")  # имя пользователя становится именем папки
     DEFAULT_CONFIGURATION = "Live"
     EVAL_CONFIGURATION = "Eval"                        # в этом варианте идёт прогон проверочных фраз
@@ -90,10 +91,18 @@ class Installation:
     @property
     def user(self) -> str:
         """Пользователь этого запуска; пусто — ассистент одного человека (рабочий стол)."""
-        user = self.environment.get(self.USER_VARIABLE, "")
-        if user and not self.USER_PATTERN.fullmatch(user):
-            raise InstallationError(f"{self.USER_VARIABLE}: '{user}' — latin letters, digits, '-' and '_' only")
-        return user
+        return self._name(self.USER_VARIABLE)
+
+    @property
+    def errand(self) -> str:
+        """Задача, чью попытку собирает этот запуск; пусто — без задач, как до АС1."""
+        return self._name(self.ERRAND_VARIABLE)
+
+    def _name(self, variable: str) -> str:
+        value = self.environment.get(variable, "")
+        if value and not self.USER_PATTERN.fullmatch(value):
+            raise InstallationError(f"{variable}: '{value}' — latin letters, digits, '-' and '_' only")
+        return value
 
     @property
     def config_dir(self) -> Path:
@@ -153,7 +162,8 @@ class Installation:
         """Переменные для сервера ручек: тот же проект, тот же вариант настроек и тот же запуск, что у фразы."""
         unattended = {} if self.attended else {self.UNATTENDED_VARIABLE: "1"}
         user = {self.USER_VARIABLE: self.user} if self.user else {}
-        return {**self.environment_for(self.configuration), self.RUN_VARIABLE: run_id, **unattended, **user}
+        errand = {self.ERRAND_VARIABLE: self.errand} if self.errand else {}
+        return {**self.environment_for(self.configuration), self.RUN_VARIABLE: run_id, **unattended, **user, **errand}
 
     def unattended_environment(self) -> dict[str, str]:
         """Всё окружение этого запуска плюс отметка «рядом никого нет» — для повторного запуска без человека. Без срока

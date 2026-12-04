@@ -36,13 +36,14 @@ class JsonFileConversationMemory:
         oldest_allowed = self._clock() - self._ttl
         return tuple(exchange for exchange in self._load() if exchange.time >= oldest_allowed)[-self._limit :]
 
-    def remember(self, phrase: str, reply: AgentReply, foreign: Sequence[str] = ()) -> None:
-        exchange = Exchange.of(self._clock(), phrase, reply, tuple(foreign))
+    def remember(self, phrase: str, reply: AgentReply, foreign: Sequence[str] = (), materials: Sequence[str] = ()) -> None:
+        exchange = Exchange.of(self._clock(), phrase, reply, tuple(foreign), tuple(materials))
         exchanges = [*self.recent(), exchange][-self._limit :]
         self._file.write([
             {
                 "time": exchange.time.isoformat(), "phrase": exchange.phrase, "status": exchange.status.value,
                 "message": exchange.message, "foreign": list(exchange.foreign), "body": exchange.body,
+                "materials": list(exchange.materials),
             }
             for exchange in exchanges
         ])
@@ -56,7 +57,7 @@ class JsonFileConversationMemory:
         return [
             Exchange(
                 datetime.fromisoformat(record["time"]), record["phrase"], ReplyStatus(record["status"]), record["message"],
-                tuple(record.get("foreign", ())), record.get("body", ""),
+                tuple(record.get("foreign", ())), record.get("body", ""), tuple(record.get("materials", ())),
             )
             for record in records
         ]

@@ -34,13 +34,13 @@ class ClaudeCli(BackendConfig):
             runner=SubprocessRunner(timeout=services.settings.agent.timeout, deadline=services.deadline),
             executable=self._claude.claude,
             model=self._claude.model,
-            mcp_command=(*services.launch, McpCommand.name),
-            tools=[tool.name for tool in services.tools],
+            mcp_command=() if services.plain else (*services.launch, McpCommand.name),
+            tools=[] if services.plain else [tool.name for tool in services.tools],
             reply_schema=services.reply_schema,
             # Сервер ручек — отдельный процесс: кто ведёт фразу, он узнаёт отсюда (политика личных данных).
             mcp_environment={**services.child_environment, ActiveBackend.VARIABLE: self.name},
             deadline=services.deadline,      # срок фразы — серверу ручек при каждом запуске модели
-            builtin_tools=self._claude.builtin_tools,
+            builtin_tools=() if services.plain else self._claude.builtin_tools,
         )
 
     def commands(self) -> Sequence[Command]:

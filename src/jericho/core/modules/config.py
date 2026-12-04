@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from jericho.core.agent.entry import Attempt, PhraseEntry
+from jericho.core.agent.model_question import ModelQuestion
 from jericho.core.agent.task import TaskLayer
 from jericho.core.conf.settings import Settings
 from jericho.core.jobs.background import BackgroundJobs
@@ -69,7 +71,10 @@ class ModuleConfig:
         tool_layers   слои вокруг вызова ручки — уже собранные со своими данными; встают после `TOOL_MIDDLEWARE`, ближе к ручке
         contexts      живые данные для подстановок в его разделе общего промпта
         guide_notes   что дописать в руководство навыка
-        commands      свои команды терминала
+        commands      свои команды терминала; фраза в них идёт прямо в `HandlePhrase` (по расписанию, шаг плана)
+        conversation_commands  команды, которые принимают реплики разговора (голос, бот): фраза — во вход, то есть в
+                      приём, если он есть (`reception`)
+        reception     свой приём перед `HandlePhrase` у входов: куда отнести фразу, прежде чем её исполнять
         checks        свои правила для `<проект> check`: объекты с `run(project) -> list[CheckMessage]`
         status        что модуль показывает в снимке `<проект> status` (окно на панели и другие внешние программы)
         eval_files    свои файлы в названных папках: прогон проверочных фраз стирает их перед каждой фразой
@@ -104,6 +109,16 @@ class ModuleConfig:
 
     def commands(self, handle_phrase: HandlePhrase) -> Sequence[Command]:
         return ()
+
+    def conversation_commands(self, entry: PhraseEntry) -> Sequence[Command]:
+        """Команды входов разговора: реплика человека идёт во вход — в приём задач, если он подключён (с 0.73.0)."""
+        return ()
+
+    def reception(self, handle_phrase: HandlePhrase, attempt: Callable[[str], Attempt], question: ModelQuestion) -> PhraseEntry | None:
+        """Приём поручений: входы отдают фразу ему, а не `handle_phrase`. `attempt(errand)` собирает ассистента для
+        сеанса задачи в том же процессе (`JERICHO_ERRAND`; ~0,05 с — импорты уже сделаны); `question` — короткий вопрос
+        модели без ручек (к какой задаче реплика). None — приёма нет."""
+        return None
 
     def checks(self) -> Sequence[Check]:
         return ()

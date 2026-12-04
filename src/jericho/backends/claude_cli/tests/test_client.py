@@ -152,3 +152,20 @@ class TestDeadline:
 
         config = json.loads(runner.command[runner.command.index("--mcp-config") + 1])
         assert config["mcpServers"]["jericho"]["env"] == {"JERICHO_CONFIGURATION": "DryRun", PhraseDeadline.VARIABLE: "1090.0"}
+
+
+class TestPlainQuestion:
+    def test_question_without_tools_connects_no_tool_server(self) -> None:
+        """`plain` (с 0.74.0): к какой задаче реплика — модель только отвечает, ни одной ручки ей не подключено."""
+        runner = FakeRunner(json.dumps({"is_error": False, "structured_output": {"status": "done", "message": "new"}}))
+        plain = ClaudeCliBackend(
+            runner=runner, executable=Path("/bin/claude"), model="haiku", mcp_command=(), tools=(),
+            reply_schema=ModelReply.json_schema(),
+        )
+
+        plain.ask("П", "ф")
+
+        config = json.loads(runner.command[runner.command.index("--mcp-config") + 1])
+        assert config == {"mcpServers": {}} and "--strict-mcp-config" in runner.command
+        allowed = runner.command[runner.command.index("--allowedTools") + 1:runner.command.index("--setting-sources")]
+        assert allowed == [] and runner.command[runner.command.index("--tools") + 1] == ""

@@ -179,6 +179,16 @@ class CodexCliBackend:
             "--cd", str(folder),                            # рабочая папка — пустая временная
             "--model", self._model, "-c", f"model_reasoning_effort={toml_value(self._reasoning_effort)}",
             "-c", f"developer_instructions={toml_value(system_prompt)}",
+            *self._server(server, environment),
+            "--output-schema", str(schema),
+            "-",                                            # фраза — из stdin, не аргументом
+        ]
+
+    def _server(self, server: str, environment: Mapping[str, str]) -> list[str]:
+        """Наш сервер ручек. Без `mcp_command` — вопрос без ручек: сервер не подключается вовсе (`plain`, с 0.74.0)."""
+        if not self._mcp_command:
+            return []
+        return [
             "-c", f"{server}.command={toml_value(self._mcp_command[0])}",
             "-c", f"{server}.args={toml_value(self._mcp_command[1:])}",
             # Сервер ручек получает окружение этого процесса, как у `claude`: без HYPRLAND_INSTANCE_SIGNATURE, Wayland и
@@ -189,6 +199,4 @@ class CodexCliBackend:
             # Одобрение codex — лишнее: согласие на опасное спрашивает Jericho (`needs_confirm`). Без этого codex с
             # approval_policy="never" отклоняет каждую ручку, кроме только читающих (проба 02.11.2026).
             *(argument for tool in self._tools for argument in ("-c", f'{server}.tools.{tool}.approval_mode="approve"')),
-            "--output-schema", str(schema),
-            "-",                                            # фраза — из stdin, не аргументом
         ]

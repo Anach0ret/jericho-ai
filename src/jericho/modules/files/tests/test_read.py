@@ -79,6 +79,8 @@ class TestReadFile:
         result = execute(ReadFile(access, 4096, 10**6), {"path": "Obsidian/План.md", "start": 2, "lines": 1})
 
         assert result.data == {"path": result.data["path"], "text": "строка 2", "start": 2, "end": 2, "total_lines": 3, "next_start": 3}
+        assert result.material is not None
+        assert (result.material.coverage.taken, result.material.coverage.total) == (1, 3)
 
     def test_budget_keeps_whole_lines(self, access: FileAccess) -> None:
         result = execute(ReadFile(access, 20, 10**6), {"path": "Obsidian/План.md"})

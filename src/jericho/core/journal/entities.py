@@ -20,6 +20,7 @@ class JournalEntry:
     details: Mapping[str, object] = field(default_factory=dict)
     run: str = ""                                           # запуск, обрабатывавший фразу; общий у фразы и её вызовов
     user: str = ""                                          # чьё поручение (`JERICHO_USER`); пусто — единственный пользователь
+    errand: str = ""                                        # чьей задачи попытка (`JERICHO_ERRAND`); пусто — без задач
 
     @property
     def result(self) -> Mapping[str, object] | None:

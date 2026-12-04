@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import Field
 
-from jericho.core import Risk, Tool, ToolCall, ToolDescription, ToolRequest, ToolResult
+from jericho.core import Coverage, Material, ResultLabels, Risk, Tool, ToolCall, ToolDescription, ToolRequest, ToolResult
 from jericho.core.services.adapters.memory_list import MemoryList
 from jericho.core.tools.session import CallSession
 from jericho.modules.playbooks.entities import Playbook
@@ -41,6 +41,12 @@ def call(hint: PlaybookHint, url: str = "", result: ToolResult | None = None, to
 
 
 class TestHint:
+    def test_hint_preserves_material_and_protection_labels(self) -> None:
+        original = ToolResult.success(text="прочитанное").reading(Material("страница", "site", Coverage(1, "строк"))).labelled(ResultLabels(local=True))
+        result = call(PlaybookHint(shelf(QUIZ)), "https://example.org/", result=original)
+        assert "playbook" in result.data
+        assert result.material == original.material and result.labels == original.labels
+
     def test_opening_a_site_with_a_playbook_names_it_once(self) -> None:
         hint = PlaybookHint(shelf(QUIZ))
 

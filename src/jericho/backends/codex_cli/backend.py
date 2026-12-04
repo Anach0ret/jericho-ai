@@ -30,8 +30,8 @@ class CodexCli(BackendConfig):
             executable=self._codex.codex,
             model=self._codex.model,
             reasoning_effort=self._codex.reasoning_effort,
-            mcp_command=(*services.launch, McpCommand.name),
-            tools=[tool.name for tool in services.tools],
+            mcp_command=() if services.plain else (*services.launch, McpCommand.name),
+            tools=[] if services.plain else [tool.name for tool in services.tools],
             reply_schema=services.reply_schema,
             # Сервер ручек — отдельный процесс: кто ведёт фразу, он узнаёт отсюда (политика личных данных).
             mcp_environment={**services.child_environment, ActiveBackend.VARIABLE: self.name},

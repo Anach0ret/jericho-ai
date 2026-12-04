@@ -28,6 +28,7 @@ from jericho.modules.inbox.reception import Reception
 from jericho.modules.inbox.settings import InboxSettings
 
 if TYPE_CHECKING:
+    from jericho.core.agent.entry import PhraseEntry
     from jericho.core.agent.handle_phrase import HandlePhrase
 
 
@@ -48,7 +49,7 @@ class InboxModule(ModuleConfig):
 
     def commands(self, handle_phrase: HandlePhrase) -> Sequence[Command]:
         settings, program = self.settings, self.services.program
-        inbox, outbox = Mailbox(settings.directory / self.INBOX), Mailbox(settings.directory / self.OUTBOX)
+        inbox, outbox = Mailbox(settings.directory / self.INBOX), self._outbox()
         answerer = ProcessAnswerer(
             program.command,
             {**os.environ, **program.environment},
@@ -62,4 +63,11 @@ class InboxModule(ModuleConfig):
             timedelta(minutes=settings.remind_minutes) if settings.remind_minutes else None, outbox,
             wording=WORDINGS[self.services.settings.language],
         )
-        return (InboxCommand(reception, settings.poll_seconds, questions), AnswerCommand(handle_phrase, outbox, self.services.core.confirmation))
+        return (InboxCommand(reception, settings.poll_seconds, questions),)
+
+    def conversation_commands(self, entry: PhraseEntry) -> Sequence[Command]:
+        """Ответ на запрос из чата — реплика разговора: во вход, в приём задач, если он подключён."""
+        return (AnswerCommand(entry, self._outbox(), self.services.core.confirmation),)
+
+    def _outbox(self) -> Mailbox:
+        return Mailbox(self.settings.directory / self.OUTBOX)

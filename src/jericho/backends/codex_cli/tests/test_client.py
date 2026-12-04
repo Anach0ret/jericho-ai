@@ -178,3 +178,17 @@ class TestHelpers:
     def test_toml_values_are_quoted_safely(self) -> None:
         assert toml_value('строка "с кавычками"\nи переносом') == '"строка \\"с кавычками\\"\\nи переносом"'
         assert toml_value({"KEY": "v"}) == '{"KEY" = "v"}' and toml_value(["a", "b"]) == '["a", "b"]'
+
+
+class TestPlainQuestion:
+    def test_question_without_tools_connects_no_tool_server(self) -> None:
+        """`plain` (с 0.74.0): к какой задаче реплика — сервер ручек codex не подключается вовсе."""
+        runner = FakeRunner(events(ANSWER))
+        plain = CodexCliBackend(
+            runner=runner, executable=Path("/bin/codex"), model="gpt-6.1-sol", reasoning_effort="low", mcp_command=(), tools=(),
+            reply_schema=ModelReply.json_schema(),
+        )
+
+        plain.ask("П", "ф")
+
+        assert not [argument for argument in runner.command if "mcp_servers" in argument]

@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import ClassVar
 
 from jericho.core.agent.entities import AgentReply, ReplyStatus
-from jericho.core.agent.handle_phrase import HandlePhrase
+from jericho.core.agent.entry import PhraseEntry
 from jericho.core.services.confirmation import ConfirmationGate
 from jericho.core.services.lock import ExclusiveLock
 from jericho.core.services.notifications import Action, Answer, AskingNotifier, Notification, StatusLook, Urgency
@@ -105,7 +105,7 @@ class VoiceCommand:
     def __init__(
         self,
         recognizer: SpeechRecognizer,
-        handle_phrase: HandlePhrase,
+        handle_phrase: PhraseEntry,
         notifier: AskingNotifier,
         presenter: ReplyPresenter,
         lock: ExclusiveLock,
@@ -167,7 +167,7 @@ class VoiceCommand:
         if action == Answer.REPLY:
             return self._respond(text.strip(), replaces, question) if text.strip() else Turn()
         said = Buttons.SAID.get(action)
-        waiting = self._gate.waiting()
+        waiting = self._handle_phrase.confirmation_of(question, self._gate).waiting()
         if said is None or waiting is None or waiting.id != question:
             self._notifier.show(self._presenter.answered_already(), replaces=replaces)
             return Turn()
@@ -176,20 +176,21 @@ class VoiceCommand:
     def _respond(self, phrase: str, shown: int | None, answering: str = "") -> Turn:
         self._board.set(VoiceState.THINKING, phrase)
         reply = self._handle_phrase.execute(phrase, answering)
+        gate = self._handle_phrase.confirmation(self._gate)       # сеанс, где шла фраза: у приёма задач — сеанс задачи
         notification = self._presenter.reply(phrase, reply)
-        question = self._question(notification, reply)
+        question = self._question(notification, reply, gate)
         self._board.set(VoiceState.WAITING if question else VoiceState.IDLE, reply.message)
         if question is not None:
-            waiting = self._gate.waiting() if self._gate.asked_now() else None
+            waiting = gate.waiting() if gate.asked_now() else None
             return Turn(reply, question, shown, waiting.id if waiting is not None else "")
         self._notifier.show(notification, replaces=shown)
         return Turn(reply)
 
-    def _question(self, notification: Notification, reply: AgentReply) -> Notification | None:
+    def _question(self, notification: Notification, reply: AgentReply, gate: ConfirmationGate) -> Notification | None:
         """Ответ, который ждёт человека: вопрос с «да» — кнопки, уточнение модели — поле ответа. None — ждать нечего."""
         if self._buttons is None:
             return None
-        if self._gate.asked_now():
+        if gate.asked_now():
             # Поле — чтобы не только ответить «да» или «нет», но и поправить: «не 10, а 15 минут».
             correction = "Исправить или ответить…" if self._buttons.reply_field else None
             return replace(notification, actions=(Buttons.YES, Buttons.NO), reply=correction)

@@ -23,6 +23,11 @@ def names(text: str) -> set[str]:
 
 
 class TestPublicApi:
+    def test_documented_tool_attributes_exist(self) -> None:
+        documented = names(section("Договор ручки").split("метод `private_in")[0]) - {"Tool"}
+        tool = jericho.core.Tool
+        assert documented <= set(vars(tool)) | set(tool.__annotations__)
+
     def test_core_names_are_exactly_those_in_the_document(self) -> None:
         assert names(section("Имена `jericho.core`")) - {"jericho"} == set(jericho.core.__all__)
 
