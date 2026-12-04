@@ -292,8 +292,9 @@ class TestConnection:
         assert result.error == ToolDispatcher.TOOL_TIMEOUT and time.monotonic() - started < 2
 
     def test_catalog_of_an_unreachable_server_is_unavailable(self) -> None:
+        # Срок с запасом: на Windows отказ соединения приходит после повторов, около 2 с (CI 04.12.2026).
         with pytest.raises(McpUnavailable, match="проверь адрес"):
-            SdkConnection(http_client(f"http://127.0.0.1:{_free_port()}/mcp", lambda: None), 2).tools()
+            SdkConnection(http_client(f"http://127.0.0.1:{_free_port()}/mcp", lambda: None), 10).tools()
 
     def test_works_when_called_inside_a_running_event_loop(self) -> None:
         """Сервер ручек Jericho зовёт диспетчер из своего цикла событий — клиент не должен на этом падать."""
@@ -373,6 +374,7 @@ class TestReviewFixes:
 
         assert not tool_validator(local).is_valid({"x": 1}) and fetched == []
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="права 0600/0700 — POSIX; на Windows — профиль пользователя")
     def test_saved_catalog_is_private(self, tmp_path: Path) -> None:
         """№6: иначе `check` (E015) ругается на файлы самого модуля."""
         path = tmp_path / "state" / "mcp" / "desk.json"

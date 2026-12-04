@@ -1,5 +1,6 @@
 """Задачи: переходы по таблице T, версия (CAS), отзыв вопросов, сроки (план 104 §10.1, Р14)."""
 
+import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -151,6 +152,7 @@ class TestStore:
         store.close_question("me", "q1", QuestionStatus.ANSWERED)
         assert [question.id for question in store.open_questions("me", "chat-1")] == ["q2"]
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="права 0600/0700 — POSIX; на Windows — профиль пользователя")
     def test_file_is_closed_to_others(self, store: SqliteErrandStore, tmp_path: Path) -> None:
         store.focus("me", "chat-1")
 

@@ -137,7 +137,7 @@ def _part(item: Any) -> str:
 
 
 def _in_own_loop[T](work: Callable[[threading.Event], Awaitable[T]]) -> T:
-    """Выполнить в отдельном потоке со своим циклом. Срок ручки (сигнал главному потоку) прерывает `join`; тогда
+    """Выполнить в отдельном потоке со своим циклом. Срок ручки (сигнал главному потоку) прерывает ожидание; тогда
     ставится флаг отмены: работа потока отменяется, а вызов, который ещё не ушёл, не уходит (ревью Codex 25.11, №2)."""
     cancelled = threading.Event()
     box: dict[str, Any] = {}
@@ -169,7 +169,10 @@ def _in_own_loop[T](work: Callable[[threading.Event], Awaitable[T]]) -> T:
     thread = threading.Thread(target=target, name="mcp-client", daemon=True)
     thread.start()
     try:
-        thread.join()
+        while thread.is_alive():
+            # Короткими ожиданиями: на Windows срок ручки (`interrupt_main`) не прерывает долгий `join` — вызов висел до
+            # ответа сервера и уходил после срока (CI Windows 04.12.2026, 0.79.0).
+            thread.join(0.05)
     except BaseException:
         cancelled.set()
         raise
