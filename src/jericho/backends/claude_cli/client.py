@@ -83,8 +83,9 @@ class ClaudeCliBackend:
         return {**self._mcp_environment, **self._deadline.environment()}
 
     def _command(self, system_prompt: str) -> list[str]:
-        server = {"command": self._mcp_command[0], "args": self._mcp_command[1:], "env": self._environment()}
-        mcp_config = {"mcpServers": {self.MCP_SERVER: server}}
+        """Без `mcp_command` — вопрос без ручек: сервер ручек не подключается вовсе, `--strict-mcp-config` не даёт взять чужой."""
+        servers = {self.MCP_SERVER: {"command": self._mcp_command[0], "args": self._mcp_command[1:], "env": self._environment()}} if self._mcp_command else {}
+        mcp_config = {"mcpServers": servers}
         return [
             self._executable, "-p",
             "--system-prompt", system_prompt,

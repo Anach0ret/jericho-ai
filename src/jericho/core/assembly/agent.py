@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 from jericho.core.agent.active_backend import ActiveBackend
 from jericho.core.agent.consent import AnswerWithoutModel, AskedQuestion, PhraseConsent
 from jericho.core.agent.context import Now, PendingQuestion
 from jericho.core.agent.fallback import FallbackBackend, NamedBackend
-from jericho.core.agent.forms import REPLY_FORMS
+from jericho.core.agent.forms import REPLY_FORMS, ReplyForm
 from jericho.core.agent.handle_phrase import HandlePhrase
 from jericho.core.agent.model_choice import ModelChoiceFile, ModelChoices
+from jericho.core.agent.model_question import ModelQuestion
 from jericho.core.agent.phrase_journal import PhraseJournal
 from jericho.core.agent.wording import WORDINGS
 from jericho.core.assembly.installation import Installation
@@ -27,6 +28,7 @@ from jericho.core.modules.registry import InstalledModules
 from jericho.core.prompting.builder import PromptBuilder
 from jericho.core.services.adapters.file_lock import FileLock
 from jericho.core.services.adapters.json_file import JsonStateFile
+from jericho.core.services.phrase_deadline import PhraseDeadline
 from jericho.core.tools.confirm import Confirm
 
 
@@ -35,6 +37,7 @@ class Agent:
     prompts: PromptBuilder
     handle_phrase: HandlePhrase
     backends: tuple[BackendConfig, ...]     # основной бэкенд модели и запасные: они могут принести свои команды
+    question: ModelQuestion                 # короткий вопрос основной модели без ручек — для приёма модуля
 
 
 def build_agent(
@@ -47,7 +50,7 @@ def build_agent(
         guide=partial(skills.guides.guide, with_tools=False), preloaded=settings.PRELOADED_SKILLS,
         language_note=wording.reply_language,
     )
-    form = REPLY_FORMS[settings.agent.reply_form]()
+    form = REPLY_FORMS[settings.agent.reply_form](errand=bool(installation.errand))     # в попытке задачи — и её имя
     loader = BackendLoader()
     # Модель, выбранная вручную (`<проект> model`, окно на панели), становится основной — до «по умолчанию».
     settings = model_choices(settings, loader).applied(ModelChoiceFile(state.files.model_choice).current())
@@ -77,7 +80,15 @@ def build_agent(
         journal=PhraseJournal(PrivateRun(state.journal, state.run_id), private_replies(state), state.run_id),
         question=AskedQuestion(state.gate, wording), wording=wording, deadline=state.phrase_deadline,
     )
-    return Agent(prompts, handle_phrase, backends)
+    return Agent(prompts, handle_phrase, backends, _question(loader, settings, services, form))
+
+
+def _question(loader: BackendLoader, settings: Settings, services: BackendServices, form: ReplyForm) -> ModelQuestion:
+    """Свой экземпляр основного бэкенда, собранный без ручек (`plain`) и со своим коротким сроком."""
+    deadline = PhraseDeadline(min(settings.agent.timeout, ModelQuestion.SECONDS))
+    plain = loader.load(settings.agent.backend)
+    plain.ready(replace(services, tools=(), plain=True, deadline=deadline))
+    return ModelQuestion(plain.backend(), form, deadline)
 
 
 def private_replies(state: State) -> ReplyVault:

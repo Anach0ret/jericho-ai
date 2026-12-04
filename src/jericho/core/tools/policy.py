@@ -34,6 +34,7 @@ from jericho.core.services.confirmation import ConfirmationGate
 from jericho.core.services.foreign import ForeignText
 from jericho.core.tools.consent import require_consent
 from jericho.core.tools.dispatcher import ToolCall
+from jericho.core.tools.material import ResultLabels
 from jericho.core.tools.result import ToolRefusal
 from jericho.core.tools.risk import Approval, Risk
 
@@ -97,11 +98,16 @@ class TrustedModel:
         self._active = active
 
     def check(self, call: ToolCall) -> Verdict:
+        self.require(private=bool(call.tool.private), local=call.tool.local)
+        return Verdict.NEXT
+
+    def require(self, private: bool, local: bool) -> None:
+        """Личное или файлы с машины — только доверенной модели; иначе отказ. Общий шаг вызова и выдачи по меткам."""
         name = self._active.name
         trusted = self._named if self._named is not None else {self._active.main}
-        if not (call.tool.private or call.tool.local) or not name or name in trusted:
-            return Verdict.NEXT
-        what = "личные данные" if call.tool.private else "файлы с машины"
+        if not (private or local) or not name or name in trusted:
+            return
+        what = "личные данные" if private else "файлы с машины"
         raise ToolRefusal(
             self.UNTRUSTED_MODEL, backend=name,
             detail=f"{what} не отдаю модели {name}: скажи, что это сделаешь, когда снова будет основная модель",
@@ -167,9 +173,11 @@ class RiskPolicy:
         foreign: ForeignText | None = None,
     ) -> None:
         foreign = foreign or ForeignText()
+        self._foreign = foreign
+        self._trusted = TrustedModel(private_backends, active or ActiveBackend())
         self._rules: Sequence[Rule] = (
             UserCeiling(ceiling),
-            TrustedModel(private_backends, active or ActiveBackend()),
+            self._trusted,
             OutboundAfterPrivate(gate, foreign),
             EffectNeedsYes(gate, unattended_effects, foreign),
         )
@@ -179,3 +187,11 @@ class RiskPolicy:
         for rule in self._rules:
             if rule.check(call) is Verdict.ADMIT:
                 return
+
+    def release(self, labels: ResultLabels) -> None:
+        """Выдача с метками (`ToolResult.labels`): сохранённая переписка или файл — только доверенной модели, как при
+        вызове личной ручки; чужой текст выдачи учитывается — вынос наружу после неё снова с «да». Отказ — ответ
+        модели не уходит (задача 113: общая ручка `read_context` отдаёт и страницы, и переписку)."""
+        self._trusted.require(private=labels.private, local=labels.local)
+        for source in labels.foreign:
+            self._foreign.read_from(source)

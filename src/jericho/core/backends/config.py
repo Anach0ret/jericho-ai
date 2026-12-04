@@ -39,6 +39,9 @@ class BackendServices:
     check_reply: Callable[[Mapping[str, object]], object] = field(default=lambda reply: None)   # форма ответа: не по ней — ValueError
     foreign: ForeignText = field(default_factory=ForeignText)   # учёт чужого текста этого запуска: бэкенд может сам его читать
     deadline: PhraseDeadline = field(default_factory=PhraseDeadline)   # срок фразы: остаток — модели, момент — серверу ручек
+    # Вопрос без ручек (с 0.74.0): ни нашего сервера ручек, ни встроенных инструментов программы модели — модель только
+    # отвечает. Для коротких вопросов вне поручения: к какой задаче реплика. Держит код бэкенда, а не просьба к модели.
+    plain: bool = False
 
 
 class BackendConfig:

@@ -32,7 +32,7 @@ class TestSettingsLoader:
         assert SettingsLoader(MODULE, "Quiet").load().agent.timeout == 10
 
     def test_unknown_configuration_lists_the_available_ones(self) -> None:
-        with pytest.raises(SettingsError, match="no configuration 'Prod', available: Base, Live, Quiet, Rehearsal, SharedRehearsal, WithCodexFallback, WithMemory$"):
+        with pytest.raises(SettingsError, match="no configuration 'Prod', available: Base, Live, Quiet, Rehearsal, SharedRehearsal, WithCodexFallback, WithErrands, WithMcp, WithMcpDry, WithMemory$"):
             SettingsLoader(MODULE, "Prod").load()
 
     def test_dry_run_gets_its_own_state_folder(self) -> None:
@@ -40,7 +40,7 @@ class TestSettingsLoader:
 
     def test_dry_run_sharing_state_with_a_working_configuration_does_not_load(self) -> None:
         """Иначе пробный вопрос, заметка и разговор попали бы в настоящие."""
-        with pytest.raises(SettingsError, match="SharedRehearsal: dry_run shares state_name 'jericho' with Base, Live, Quiet, WithCodexFallback, WithMemory"):
+        with pytest.raises(SettingsError, match="SharedRehearsal: dry_run shares state_name 'jericho' with Base, Live, Quiet, WithCodexFallback, WithErrands, WithMcp, WithMemory"):
             SettingsLoader(MODULE, "SharedRehearsal").load()
 
     def test_machine_file_cannot_point_dry_run_back_at_the_working_state(self, tmp_path: Path) -> None:

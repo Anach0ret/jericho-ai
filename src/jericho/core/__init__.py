@@ -12,6 +12,9 @@ from jericho.core.conf.types import CommandLine, ExpandedPath
 from jericho.core.errors import PortError
 from jericho.core.journal.run_trail import Trail
 from jericho.core.management.base import Command
+from jericho.core.mcp.access import McpAccess
+from jericho.core.mcp.connection import McpConnection, McpOutcomeUnknown, McpRemoteTool, McpReply, McpUnavailable, mcp_connection
+from jericho.core.mcp.settings import GoogleLogin, McpServer, McpToolRule
 from jericho.core.prompting.protocols import PromptContext
 from jericho.core.services.clock import Clock
 from jericho.core.services.confirmation import ConfirmationGate
@@ -30,6 +33,7 @@ from jericho.core.tools.allowlist import Allowlist, AllowlistTool, CommandConsol
 from jericho.core.tools.consent import NEEDS_CONFIRM, require_consent
 from jericho.core.tools.description import ToolDescription
 from jericho.core.tools.dispatcher import CallHandler, ToolCall
+from jericho.core.tools.material import Coverage, Material, ResultLabels
 from jericho.core.tools.request import ToolRequest
 from jericho.core.tools.result import ToolImage, ToolRefusal, ToolResult
 from jericho.core.tools.risk import Approval, Risk
@@ -52,8 +56,19 @@ __all__ = [
     "CommandRunner",
     "ConfirmationGate",
     "CoreServices",
+    "Coverage",
     "ExpandedPath",
     "ForeignText",
+    "GoogleLogin",
+    "Material",
+    "McpAccess",
+    "McpConnection",
+    "McpOutcomeUnknown",
+    "McpRemoteTool",
+    "McpReply",
+    "McpServer",
+    "McpToolRule",
+    "McpUnavailable",
     "MemorySecretStore",
     "Output",
     "OutputSettings",
@@ -61,6 +76,7 @@ __all__ = [
     "PortError",
     "PromptContext",
     "ReplyStatus",
+    "ResultLabels",
     "Risk",
     "RunFacts",
     "RunnerConsole",
@@ -82,6 +98,7 @@ __all__ = [
     "ToolRequest",
     "ToolResult",
     "Trail",
+    "mcp_connection",
     "output_for",
     "require_consent",
 ]

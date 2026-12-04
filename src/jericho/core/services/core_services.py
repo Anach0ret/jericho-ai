@@ -30,3 +30,4 @@ class CoreServices:
     user: str = ""                     # чьё поручение (`JERICHO_USER`, у серверного — Telegram ID); пусто — ассистент одного человека
     own_paths: OwnPaths = field(default_factory=OwnPaths)       # папки самого ассистента: файловые ручки их не трогают (после `user`: позиционный вызов не сдвигается)
     facts: RunFacts = field(default_factory=RunFacts)           # данные события для уведомления по итогам запуска (окно, фильтры)
+    errand: str = ""                   # чьей задачи эта попытка (`JERICHO_ERRAND`, с 0.72.0); пусто — без задач

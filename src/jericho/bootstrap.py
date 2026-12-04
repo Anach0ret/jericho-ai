@@ -10,26 +10,57 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
-from jericho.core.assembly.agent import build_agent
+from jericho.core.agent.entry import Attempt
+from jericho.core.assembly.agent import Agent, build_agent
 from jericho.core.assembly.commands import build_commands as build_core_commands
 from jericho.core.assembly.installation import Installation
 from jericho.core.assembly.modules import load_modules, ready_modules
-from jericho.core.assembly.skills import build_skills
-from jericho.core.assembly.state import build_state
-from jericho.core.assembly.tools import build_toolset
+from jericho.core.assembly.skills import SkillSet, build_skills
+from jericho.core.assembly.state import State, build_state
+from jericho.core.assembly.tools import Toolset, build_toolset
+from jericho.core.conf.settings import Settings
 from jericho.core.management.base import Command
+from jericho.core.modules.registry import InstalledModules
 
 
 def build_commands(installation: Installation | None = None) -> tuple[Command, ...]:
     """Всё приложение в виде команд терминала: поручение, сервер ручек, проверки — каждая из них команда."""
     installation = installation or Installation.discover(os.environ, Path.home(), sys.executable)
+    built = _assemble(installation)
+    entry = built.modules.reception(built.agent.handle_phrase, partial(attempt, installation), built.agent.question)
+    return build_core_commands(
+        built.settings, installation, built.state, built.skills, built.modules, built.toolset, built.agent, entry
+    )
+
+
+def attempt(installation: Installation, errand: str) -> Attempt:
+    """Ассистент, собранный для сеанса задачи `errand`, — в том же процессе: импорты уже сделаны, сборка ~0,05 с
+    (решение владельца 22.11.2026 для АС1; пул готовых процессов — АС4). Сеанс задачи заводит приём, не эта сборка."""
+    child = replace(installation, environment={**installation.environment, Installation.ERRAND_VARIABLE: errand})
+    built = _assemble(child)
+    return Attempt(built.agent.handle_phrase, built.state.gate)
+
+
+@dataclass(frozen=True, slots=True)
+class _Built:
+    settings: Settings
+    state: State
+    skills: SkillSet
+    modules: InstalledModules
+    toolset: Toolset
+    agent: Agent
+
+
+def _assemble(installation: Installation) -> _Built:
+    """Одна точка сборки: состояние → модули → навыки → ручки → агент. Порядок — условие правильной работы."""
     settings = installation.settings()
     state = build_state(settings, installation)
     modules = load_modules(settings)
     skills = build_skills(settings, state, modules)
     ready_modules(modules, settings, state, skills.installed, installation)
     toolset = build_toolset(settings, skills, modules, state)
-    agent = build_agent(settings, skills, modules, toolset, state, installation)
-    return build_core_commands(settings, installation, state, skills, modules, toolset, agent)
+    return _Built(settings, state, skills, modules, toolset, build_agent(settings, skills, modules, toolset, state, installation))

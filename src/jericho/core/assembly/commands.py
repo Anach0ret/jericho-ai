@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from jericho.core.agent.entry import PhraseEntry
 from jericho.core.agent.model_choice import ModelChoiceFile
 from jericho.core.assembly.agent import Agent, model_choices, private_replies
 from jericho.core.assembly.evals import build_eval_command
@@ -35,7 +36,9 @@ def build_commands(
     modules: InstalledModules,
     toolset: Toolset,
     agent: Agent,
+    entry: PhraseEntry | None = None,
 ) -> tuple[Command, ...]:
+    """`entry` — куда входы отдают фразу: приём модуля (`ModuleConfig.reception`) или, без него, `agent.handle_phrase`."""
     installed = skills.installed
     program = installation.program
     scaffold = Scaffold(installation.project_dir, installation.project_package, program)
@@ -50,14 +53,14 @@ def build_commands(
     # Прогон проверочных фраз идёт в своём варианте настроек; проект, который его не объявил, команды не получает.
     evals = (build_eval_command(installation, installed, modules, toolset),) if installation.has_configuration(installation.EVAL_CONFIGURATION) else ()
     return (
-        AskCommand(agent.handle_phrase, output),
+        AskCommand(entry or agent.handle_phrase, output),
         PromptCommand(agent.prompts, skills.guides, installed.names),
         StopCommand(PhraseStopper(FileLock(state.files.phrase_lock))),
         *installed.commands(),
         LogCommand(state.journal),
         StatusCommand(program, state.gate, state.journal, modules, model, toolset.service, private_replies(state)),
         model,
-        *modules.commands(agent.handle_phrase),
+        *modules.commands(agent.handle_phrase, entry or agent.handle_phrase),
         *evals,
         CheckCommand(project, (*DEFAULT_CHECKS, *installed.checks(), *modules.checks())),
         StartSkillCommand(scaffold, installation.skills_package, program),

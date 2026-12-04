@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jericho.core.agent.entry import Attempt, PhraseEntry
+from jericho.core.agent.model_question import ModelQuestion
 from jericho.core.agent.task import TaskLayer
 from jericho.core.management.base import Command
 from jericho.core.modules.config import ModuleConfig, ModuleServices
@@ -85,8 +87,19 @@ class InstalledModules:
         """Что модули дописывают в руководство навыка."""
         return "\n\n".join(notes for module in self if (notes := module.guide_notes(skill)))
 
-    def commands(self, handle_phrase: HandlePhrase) -> tuple[Command, ...]:
-        return tuple(command for module in self for command in module.commands(handle_phrase))
+    def commands(self, handle_phrase: HandlePhrase, entry: PhraseEntry) -> tuple[Command, ...]:
+        """Команды модулей: обычные — с `HandlePhrase`, входов разговора — с входом (`conversation_commands`)."""
+        return tuple(
+            command for module in self for command in (*module.commands(handle_phrase), *module.conversation_commands(entry))
+        )
+
+    def reception(self, handle_phrase: HandlePhrase, attempt: Callable[[str], Attempt], question: ModelQuestion) -> PhraseEntry:
+        """Вход поручений: приём модуля, если он есть, иначе сам `handle_phrase`. Приём у ассистента один: два модуля с
+        приёмом не договорятся, чей он, — это ошибка сборки."""
+        found = [(module.name, entry) for module in self if (entry := module.reception(handle_phrase, attempt, question)) is not None]
+        if len(found) > 1:
+            raise ModuleError(f"modules {', '.join(name for name, _ in found)} each bring a reception — keep one of them in INSTALLED_MODULES")
+        return found[0][1] if found else handle_phrase
 
     def checks(self) -> tuple[Check, ...]:
         return tuple(check for module in self for check in module.checks())

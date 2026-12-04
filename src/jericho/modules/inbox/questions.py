@@ -43,13 +43,17 @@ class QuestionWatch:
 
     def tick(self) -> None:
         for user in self._users:
-            store = JsonFileConfirmationStore(self._paths.for_user(user).confirmation, self._ttl, self._clock)
-            if (expired := store.take_expired()) is not None:
-                logger.warning("confirmation_expired", extra={"data": {"user": user, "asked": expired.summary, "asked_at": expired.asked_at.isoformat()}})
-                self._outbox.post(self._expired(user, expired))
-            elif (pending := store.pending()) is not None and self._due(pending) and store.mark_reminded() is not None:
-                logger.info("confirmation_reminded", extra={"data": {"user": user, "asked": pending.summary}})
-                self._outbox.post(self._reminder(user, pending))
+            session = self._paths.for_user(user)
+            for paths in (session, *session.errands()):        # вопрос «да?» может ждать и в сеансе задачи
+                self._watch(user, JsonFileConfirmationStore(paths.confirmation, self._ttl, self._clock))
+
+    def _watch(self, user: str, store: JsonFileConfirmationStore) -> None:
+        if (expired := store.take_expired()) is not None:
+            logger.warning("confirmation_expired", extra={"data": {"user": user, "asked": expired.summary, "asked_at": expired.asked_at.isoformat()}})
+            self._outbox.post(self._expired(user, expired))
+        elif (pending := store.pending()) is not None and self._due(pending) and store.mark_reminded() is not None:
+            logger.info("confirmation_reminded", extra={"data": {"user": user, "asked": pending.summary}})
+            self._outbox.post(self._reminder(user, pending))
 
     def _due(self, pending: PendingConfirmation) -> bool:
         """Напомнить один раз, если вопрос ждёт дольше `remind` и «да» на него ещё не слышали."""

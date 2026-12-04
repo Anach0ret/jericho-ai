@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from functools import partial
 
 from jericho.core.agent.consent import AnswerWithoutModel, AskedQuestion, Heard
@@ -14,6 +15,7 @@ from jericho.core.agent.protocols import AgentBackend, AgentBackendError, ModelT
 from jericho.core.agent.task import Outcome, Task, TaskLayer, chain
 from jericho.core.agent.wording import RUSSIAN, Wording
 from jericho.core.prompting.builder import PromptBuilder
+from jericho.core.services.confirmation import ConfirmationGate
 from jericho.core.services.lock import ExclusiveLock, Unlocked
 from jericho.core.services.phrase_deadline import PhraseDeadline
 
@@ -84,6 +86,13 @@ class HandlePhrase:
             self._deadline.stop()
             self._lock.release()
 
+    def confirmation(self, fallback: ConfirmationGate) -> ConfirmationGate:
+        """Фраза шла в сеансе входа — его шлюз и есть нужный (`PhraseEntry`)."""
+        return fallback
+
+    def confirmation_of(self, question: str, fallback: ConfirmationGate) -> ConfirmationGate:
+        return fallback
+
     def _handle(self, phrase: str, question: str, reply_to: str = "") -> AgentReply:
         started = time.perf_counter()
         self._journal.received(phrase, self._attended)
@@ -96,6 +105,9 @@ class HandlePhrase:
         except KeyboardInterrupt:     # `stop` или Ctrl+C: слои не запоминают оборванное поручение
             outcome = Outcome(AgentReply(ReplyStatus.STOPPED, self._wording.stopped), {"stopped": True})
         reply = self._question.settle(outcome.reply) if self._question is not None else outcome.reply
+        if reply.coverage:
+            parts = (reply.message, reply.coverage) if reply.status is ReplyStatus.CLARIFY else (reply.coverage, reply.message)
+            reply = replace(reply, message="\n".join(part for part in parts if part))
         details = {**outcome.details, **({"consent": heard.answer} if heard else {}), **({} if self._attended else {"unattended": True})}
         return self._journal.record(phrase, reply, details, round((time.perf_counter() - started) * 1000))
 

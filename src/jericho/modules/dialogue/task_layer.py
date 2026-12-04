@@ -8,6 +8,7 @@ from dataclasses import replace
 from jericho.core.agent.entities import ReplyStatus
 from jericho.core.agent.task import Outcome, Task, TaskHandler
 from jericho.modules.dialogue.entities import Exchange
+from jericho.modules.dialogue.materials import RunReadings
 from jericho.modules.dialogue.protocols import ConversationMemory
 
 
@@ -19,23 +20,46 @@ class Conversation:
     SHORT = 4       # слов: «только первый вопрос», «а второй?» — продолжение, а не новая команда
 
     def __init__(
-        self, memory: ConversationMemory, foreign_read: Callable[[], Sequence[str]] = tuple, private: Callable[[], Sequence[str]] = tuple
+        self, memory: ConversationMemory, foreign_read: Callable[[], Sequence[str]] = tuple, private: Callable[[], Sequence[str]] = tuple,
+        readings: RunReadings | None = None, coverage: Callable[[], str] = str,
     ) -> None:
         self._memory = memory
         self._foreign_read = foreign_read      # чей чужой текст читали в этой фразе — его пометка едет вместе с ответом
         self._private = private                # пометки личных ручек этой фразы: запоминаются они, а не ответ
+        self._coverage = coverage
+        self._readings = readings              # снимки прочитанного: ссылки обмена и карточка к следующей фразе
 
     def handle(self, task: Task, proceed: TaskHandler) -> Outcome:
         if not task.attended:      # поручение по расписанию — не реплика разговора: его ответ не ждёт продолжения
             return proceed(task)
-        outcome = proceed(replace(task, message=self._message(task.message)))
+        selected = self._recent_materials()
+        outcome = proceed(replace(task, message=self._message(task.message) + self._card(selected)))
         if outcome.reply.status in self._MEMORABLE:
+            outcome = replace(outcome, reply=replace(outcome.reply, coverage=self._coverage()))
             memos = self._private()
             # Была чужая переписка — в памяти что сделано («прочитал чат с Мариной: 3 сообщения»), а не пересказ.
             hint = " (полный текст ответа — ручка last_reply)"
             reply = replace(outcome.reply, message="; ".join(memos) + hint, body="") if memos else outcome.reply
-            self._memory.remember(task.text, reply, self._foreign_read())
+            self._memory.remember(task.text, reply, self._foreign_read(), self._materials(outcome.reply.status, selected))
         return outcome
+
+    def _materials(self, status: ReplyStatus, selected: tuple[str, ...]) -> tuple[str, ...]:
+        current = self._readings.ids() if self._readings else ()
+        if not current and status is ReplyStatus.CLARIFY:
+            return selected
+        return current
+
+    def _recent_materials(self) -> tuple[str, ...]:
+        return next((exchange.materials for exchange in reversed(self._memory.recent()) if exchange.materials), ())
+
+    def _card(self, selected: tuple[str, ...]) -> str:
+        """Недавно прочитанное — к **любой** фразе, а не только к короткой: «нет, я про чат курса, про сообщения, которые
+        ты только что прочитал» — 11 слов (журнал 20.11.2026). Только id, вид и покрытие: в промпт идёт и запасной
+        модели, а содержимое отдаёт `read_context` после проверки доверия (задача 113)."""
+        if self._readings is None:
+            return ""
+        card = self._readings.card(selected)
+        return f"\n\n{card}" if card else ""
 
     def _message(self, phrase: str) -> str:
         """Что уходит модели как сообщение пользователя.

@@ -53,10 +53,12 @@ class Paths:
 
     PRIVATE_DIR: ClassVar[int] = 0o700
     USERS: ClassVar[str] = "users"
+    ERRANDS: ClassVar[str] = "errands"
 
     state_dir: Path      # то, что живёт долго: журнал, токены, кэш
     runtime_dir: Path    # то, что живёт до выхода из системы: разговор, ожидающий вопрос
     sessions_dir: Path | None = None    # сеансы всех пользователей (`for_user`); пусто — сеанс один, это `runtime_dir`
+    user_session: Path | None = None    # сеанс пользователя, когда `runtime_dir` — сеанс его задачи (`for_errand`)
 
     @classmethod
     def under(cls, name: str, dirs: UserDirs) -> Paths:
@@ -76,6 +78,11 @@ class Paths:
         return self.sessions_dir or self.runtime_dir
 
     @property
+    def session(self) -> Path:
+        """Сеанс пользователя — общее у всех его задач: замок фразы, голосовой замок, значок панели."""
+        return self.user_session or self.runtime_dir
+
+    @property
     def confirmation(self) -> Path:
         """Вопрос, ждущий «да», — в папке сеанса: у каждого пользователя свой (`for_user`)."""
         return self.runtime_dir / "confirmation.json"
@@ -88,11 +95,39 @@ class Paths:
         """
         return Paths(self.state_dir, self.runtime_dir / self.USERS / user, self.all_sessions) if user else self
 
+    def for_errand(self, errand: str) -> Paths:
+        """Папки попытки задачи (план 104 §10.1, Р15): сеанс — свой у задачи, долгое и сеанс пользователя — общие.
+
+        В сеансе задачи — её разговор, вопрос «да?», прочитанное и личные ответы: слои берут их как раньше, только
+        свои. Папка выбирает данные для штатного кода, но не запрещает доступ: процессы одного пользователя ОС
+        откроют обе — адрес задачи проверяет приём до сборки. Пусто — без изменений.
+        """
+        return Paths(self.state_dir, self.errand_dir(errand), self.all_sessions, self.runtime_dir) if errand else self
+
+    def errands(self) -> tuple[Paths, ...]:
+        """Открытые сеансы задач этого пользователя — тем, кто смотрит за всеми его вопросами «да?» (напоминание бота)."""
+        root = self.runtime_dir / self.ERRANDS
+        return tuple(self.for_errand(path.name) for path in sorted(root.iterdir()) if path.is_dir()) if root.is_dir() else ()
+
+    def errand_dir(self, errand: str) -> Path:
+        return self.runtime_dir / self.ERRANDS / errand
+
+    def open_errand(self, errand: str) -> Paths:
+        """Заводит сеанс задачи. Это делает только приём задач: сборка попытки сеанс не создаёт, а без него
+        отказывает — старая попытка не воскресит убранную задачу (разбор 22.11.2026, §8 №4 варианта 116)."""
+        self.prepare()
+        directory = self.errand_dir(errand)
+        directory.mkdir(mode=self.PRIVATE_DIR, parents=True, exist_ok=True)
+        directory.chmod(self.PRIVATE_DIR)
+        return self.for_errand(errand)
+
     def prepare(self) -> None:
         """Создаёт обе папки и закрывает их от других пользователей машины: в них разговор, заметки и журнал.
 
         Права выставляются и на уже существующие папки — раньше они создавались открытыми на чтение.
         """
-        for directory in (self.state_dir, self.runtime_dir):
+        for directory in (self.state_dir, self.session):
             directory.mkdir(mode=self.PRIVATE_DIR, parents=True, exist_ok=True)
             directory.chmod(self.PRIVATE_DIR)
+        if self.user_session is not None and self.runtime_dir.is_dir():     # сеанс задачи не создаётся — только приёмом
+            self.runtime_dir.chmod(self.PRIVATE_DIR)

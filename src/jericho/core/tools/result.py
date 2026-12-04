@@ -6,6 +6,8 @@ import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from jericho.core.tools.material import Material, ResultLabels
+
 
 class ToolRefusal(Exception):
     """Инструмент не будет выполнять запрос: неверный параметр, цель не найдена, нужно подтверждение.
@@ -44,6 +46,8 @@ class ToolResult:
     error: str = ""
     data: Mapping[str, object] = field(default_factory=dict)
     images: tuple[ToolImage, ...] = ()     # не в `to_dict`: журнал и текст ответа — без картинок
+    material: Material | None = None       # ответ — прочитанный материал: разговор сохранит его снимок
+    labels: ResultLabels | None = None     # ограничения выдачи сверх статических у ручки: проверяет диспетчер
 
     @classmethod
     def success(cls, **data: object) -> ToolResult:
@@ -56,6 +60,18 @@ class ToolResult:
     def showing(self, images: Sequence[ToolImage]) -> ToolResult:
         """Тот же ответ с картинками для модели: `ToolResult.success(...).showing(frames)`."""
         return replace(self, images=tuple(images))
+
+    def reading(self, material: Material) -> ToolResult:
+        """Тот же ответ, помеченный как прочитанный материал: `ToolResult.success(...).reading(Material(...))`."""
+        return replace(self, material=material)
+
+    def labelled(self, labels: ResultLabels) -> ToolResult:
+        """Тот же ответ с ограничениями выдачи — у ручки, которая отдаёт сохранённое прочитанное."""
+        before = self.labels or ResultLabels()
+        return replace(self, labels=ResultLabels(
+            before.private or labels.private, before.local or labels.local,
+            tuple(sorted({*before.foreign, *labels.foreign})),
+        ))
 
     def to_dict(self) -> dict[str, object]:
         """Вид, в котором результат уходит модели и в журнал."""

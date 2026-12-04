@@ -6,7 +6,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 
-from jericho.core.agent.handle_phrase import HandlePhrase
+from jericho.core.agent.entry import PhraseEntry
 from jericho.core.prompting.builder import PromptBuilder
 from jericho.core.services.output import Output
 from jericho.core.services.stop import PhraseStopper
@@ -17,8 +17,8 @@ class AskCommand:
     name = "ask"
     help = "поручение текстом → модель → ручки → ответ туда, куда проект отдаёт ответы"
 
-    def __init__(self, handle_phrase: HandlePhrase, output: Output) -> None:
-        self._handle_phrase = handle_phrase
+    def __init__(self, handle_phrase: PhraseEntry, output: Output) -> None:
+        self._handle_phrase = handle_phrase      # `HandlePhrase` или приём модуля перед ним
         self._output = output
 
     def configure(self, parser: argparse.ArgumentParser) -> None:

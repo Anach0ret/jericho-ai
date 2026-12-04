@@ -25,7 +25,7 @@ from jericho.modules.voice.settings import VoiceSettings
 from jericho.modules.voice.voice_command import Buttons, ReplyPresenter, VoiceCommand
 
 if TYPE_CHECKING:
-    from jericho.core.agent.handle_phrase import HandlePhrase
+    from jericho.core.agent.entry import PhraseEntry
 
 RECOGNIZERS: Mapping[str, Callable[[VoiceSettings], SpeechRecognizer]] = {
     "hyprwhspr": lambda settings: HyprwhsprRecognizer(SubprocessRunner(timeout=settings.listen_timeout), settings.hyprwhspr),
@@ -41,8 +41,9 @@ class VoiceModule(ModuleConfig):
 
     def ready(self, services: ModuleServices) -> None:
         self._settings = services.settings.section(self.name, VoiceSettings)
-        self._lock_file = services.core.paths.runtime_dir / self.LOCK
-        self._status = StatusFile(services.core.paths.runtime_dir / self.STATUS, {
+        # Голос — вход до выбора задачи: его замок и значок — у пользователя, а не в сеансе задачи.
+        self._lock_file = services.core.paths.session / self.LOCK
+        self._status = StatusFile(services.core.paths.session / self.STATUS, {
             VoiceState.LISTENING: self._settings.listen_timeout,
             VoiceState.THINKING: services.settings.agent.timeout,
             VoiceState.WAITING: self._settings.answer_wait,
@@ -55,13 +56,13 @@ class VoiceModule(ModuleConfig):
             known = ", ".join(sorted(RECOGNIZERS))
             raise ModuleError(f"voice.recognizer: no recognizer '{self._settings.recognizer}', available: {known}")
 
-    def commands(self, handle_phrase: HandlePhrase) -> Sequence[Command]:
+    def conversation_commands(self, entry: PhraseEntry) -> Sequence[Command]:
         prefs = self._prefs.read()
         notifier = DBusNotifier(self._title, icon=self._settings.icon)
         buttons = self._settings.buttons and prefs.buttons
         voice_command = VoiceCommand(
             recognizer=RECOGNIZERS[self._settings.recognizer](self._settings),
-            handle_phrase=handle_phrase,
+            handle_phrase=entry,      # реплика голосом — реплика разговора: через приём, если он есть
             notifier=QuietNotifier(notifier) if prefs.quiet else notifier,
             presenter=ReplyPresenter(self._title),
             lock=FileLock(self._lock_file),

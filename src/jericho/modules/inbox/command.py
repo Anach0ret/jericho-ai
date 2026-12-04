@@ -18,7 +18,7 @@ from jericho.modules.inbox.questions import QuestionWatch
 from jericho.modules.inbox.reception import Reception
 
 if TYPE_CHECKING:
-    from jericho.core.agent.handle_phrase import HandlePhrase
+    from jericho.core.agent.entry import PhraseEntry
 
 
 class InboxCommand:
@@ -63,7 +63,7 @@ class AnswerCommand:
     name = "answer"
     help = "ответить на запрос из ящика (файл JSON) — так поручение запускает команда inbox"
 
-    def __init__(self, handle_phrase: HandlePhrase, outbox: Mailbox, gate: ConfirmationGate) -> None:
+    def __init__(self, handle_phrase: PhraseEntry, outbox: Mailbox, gate: ConfirmationGate) -> None:
         self._handle_phrase = handle_phrase
         self._outbox = outbox
         self._gate = gate
@@ -78,7 +78,8 @@ class AnswerCommand:
             return              # запросов не будет: приём остановлен
         request = Request.parse(Mailbox.read(path))
         reply = self._handle_phrase.execute(request.text, request.answers, request.reply_to)
-        self._outbox.post(request.reply(reply, self._gate.waiting()))
+        # Вопрос «да?» — в сеансе, где шла фраза: у приёма задач это сеанс задачи, а не пользователя.
+        self._outbox.post(request.reply(reply, self._handle_phrase.confirmation(self._gate).waiting()))
 
     @staticmethod
     def _read_path() -> Path | None:

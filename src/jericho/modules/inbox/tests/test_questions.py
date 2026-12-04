@@ -63,3 +63,16 @@ class TestQuestionWatch:
         setup.watch.tick()
 
         assert setup.sent() == []
+
+    def test_question_waiting_in_an_errand_session_is_reminded_too(self, tmp_path: Path) -> None:
+        """АС1: с модулем задач «да?» ждёт в сеансе своей задачи — напоминание не должно его потерять."""
+        setup = Setup(tmp_path)
+        errand = setup.paths.for_user("42").open_errand("video")
+        JsonFileConfirmationStore(errand.confirmation, timedelta(minutes=120), clock=lambda: setup.now).ask(
+            "open_video", {"title": "Python Y"}, "открыть Python Y", "run-1"
+        )
+
+        setup.now = ASKED + timedelta(minutes=31)
+        setup.watch.tick()
+
+        assert [message["confirm"] for message in setup.sent()] == ["открыть Python Y"]

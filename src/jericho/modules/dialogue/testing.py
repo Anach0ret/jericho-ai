@@ -18,5 +18,5 @@ class Memory:
     def recent(self) -> tuple[Exchange, ...]:
         return tuple(self.exchanges)
 
-    def remember(self, phrase: str, reply: AgentReply, foreign: Sequence[str] = ()) -> None:
-        self.exchanges.append(Exchange.of(NOON, phrase, reply, tuple(foreign)))
+    def remember(self, phrase: str, reply: AgentReply, foreign: Sequence[str] = (), materials: Sequence[str] = ()) -> None:
+        self.exchanges.append(Exchange.of(NOON, phrase, reply, tuple(foreign), tuple(materials)))

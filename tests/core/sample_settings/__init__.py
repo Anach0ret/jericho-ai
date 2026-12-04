@@ -3,8 +3,11 @@ from pathlib import Path
 from pydantic import Field
 
 from jericho.backends.claude_cli.settings import ClaudeSettings
+from jericho.backends.scripted.settings import ScriptedSettings
 from jericho.core.conf.settings import AgentSettings, Settings, SkillSettings
 from jericho.core.conf.types import CommandLine
+from jericho.core.tools.risk import Risk
+from jericho.modules.mcp_client.settings import McpClientSettings, McpServer, McpToolRule
 from jericho.modules.tasks.settings import DeferredSettings, ScheduledTask, TasksSettings
 
 
@@ -60,3 +63,28 @@ class WithCodexFallback(Base):
     """Два бэкенда через программу модели: оба приносят сервер ручек `mcp`, команда должна быть одна."""
 
     agent: AgentSettings = AgentSettings(backend="jericho.backends.claude_cli", fallback_backends=("jericho.backends.codex_cli",))
+
+
+class WithErrands(Base):
+    """С модулем задач: реплика идёт приёму, попытка — в сеансе своей задачи. Модели нет — бэкенд «сценарий»."""
+
+    INSTALLED_MODULES: tuple[str, ...] = ("jericho.modules.dialogue", "jericho.modules.errands")
+    TASK_MIDDLEWARE: tuple[str, ...] = ("jericho.modules.errands", "jericho.modules.dialogue")
+    agent: AgentSettings = AgentSettings(backend="jericho.backends.scripted")
+    scripted: ScriptedSettings = ScriptedSettings(script="tests.core.sample_settings:errands.yaml")
+
+
+class WithMcp(Base):
+    """С MCP-клиентом: сервер на localhost, два инструмента разрешены — с риском и без. Сеть в сборке не нужна."""
+
+    INSTALLED_MODULES: tuple[str, ...] = ("jericho.modules.mcp_client",)
+    mcp_client: McpClientSettings = McpClientSettings(servers={"desk": McpServer(
+        url="http://127.0.0.1:9/mcp", tools={"find_ticket": McpToolRule(risk=Risk.READ), "create_ticket": McpToolRule()},
+    )})
+
+
+class WithMcpDry(WithMcp):
+    """То же вхолостую: к серверу не обращаемся (ревью Codex 25.11, №1)."""
+
+    dry_run: bool = True
+    state_name: str = "jericho-mcp-dry"

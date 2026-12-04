@@ -24,10 +24,11 @@ class JsonLinesFormatter(logging.Formatter):
     Каждая строка несёт идентификатор запуска: по нему вызовы ручек связываются со своей фразой.
     """
 
-    def __init__(self, run_id: str, user: str = "") -> None:
+    def __init__(self, run_id: str, user: str = "", errand: str = "") -> None:
         super().__init__()
         self._run_id = run_id
         self._user = user
+        self._errand = errand
 
     def format(self, record: logging.LogRecord) -> str:
         entry: dict[str, object] = {
@@ -36,6 +37,7 @@ class JsonLinesFormatter(logging.Formatter):
             "logger": record.name,
             "run": self._run_id,
             **({"user": self._user} if self._user else {}),
+            **({"errand": self._errand} if self._errand else {}),
             "event": record.getMessage(),
             **getattr(record, "data", {}),
         }
@@ -59,10 +61,12 @@ class LoggingConfigurator:
         logger_name: str = "jericho",
         level: int = logging.INFO,
         user: str = "",
+        errand: str = "",
     ) -> None:
         self._path = path
         self._run_id = run_id
         self._user = user
+        self._errand = errand
         self._logger_name = logger_name
         self._level = level
 
@@ -76,7 +80,7 @@ class LoggingConfigurator:
             handler.close()
         # Дописывает в конец и замечает, что файл сменили: после смены пишет уже в новый.
         handler = WatchedFileHandler(self._path, encoding="utf-8")
-        handler.setFormatter(JsonLinesFormatter(self._run_id, self._user))
+        handler.setFormatter(JsonLinesFormatter(self._run_id, self._user, self._errand))
         logger.addHandler(handler)
         logger.setLevel(self._level)
         logger.propagate = False   # журнал — единственный получатель, в консоль события не дублируются
@@ -115,20 +119,21 @@ class JournalRotation:
 class JsonLinesLogReader:
     """Читает последние записи журнала, от старых к новым."""
 
-    _SERVICE_KEYS = ("time", "event", "level", "logger", "run", "user")
+    _SERVICE_KEYS = ("time", "event", "level", "logger", "run", "user", "errand")
 
     def __init__(self, path: Path) -> None:
         self._path = path
 
     def tail(self, limit: int) -> list[JournalEntry]:
-        """Последние `limit` строк — и через смену файла: сразу после неё в текущем почти пусто, а итог работы или
+        """Последние `limit` корректных событий — и через смену файла: сразу после неё в текущем почти пусто, а итог работы или
         запуск фразы остались в `journal.jsonl.1` (ревью 111, home №1)."""
-        lines: list[str] = []
+        entries: list[JournalEntry] = []
         for path in self._files():
-            if len(lines) >= limit:
+            if len(entries) >= limit:
                 break
-            lines = path.read_text(encoding="utf-8").splitlines() + lines
-        return [entry for entry in map(self._parse, lines[-limit:] if limit > 0 else []) if entry is not None]
+            parsed = (self._parse(line) for line in path.read_text(encoding="utf-8").splitlines())
+            entries = [entry for entry in parsed if entry is not None] + entries
+        return entries[-limit:] if limit > 0 else []
 
     def _files(self) -> Iterator[Path]:
         """Текущий файл, потом сменённые от новых к старым: `.1` — предыдущий (имена `RotatingFileHandler`)."""
@@ -149,6 +154,7 @@ class JsonLinesLogReader:
                 source=data.get("logger", ""),
                 run=data.get("run", ""),
                 user=data.get("user", ""),
+                errand=data.get("errand", ""),
                 details={key: value for key, value in data.items() if key not in self._SERVICE_KEYS},
             )
         except (ValueError, KeyError, AttributeError, TypeError):

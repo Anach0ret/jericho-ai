@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from urllib.parse import urlsplit
 
 from jericho.core.tools.dispatcher import CallHandler, ToolCall
@@ -42,7 +43,7 @@ class PlaybookHint:
                 return result
             self._told.add(playbook.id)
             reminder = {"id": playbook.id, "title": playbook.title, "hint": "есть памятка для этого сайта — playbook_show до следующего действия"}
-            return ToolResult(ok=True, data={**result.data, "playbook": reminder}, images=result.images)
+            return replace(result, data={**result.data, "playbook": reminder})
         return hinted
 
     @staticmethod

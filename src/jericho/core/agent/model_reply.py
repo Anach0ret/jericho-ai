@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -42,3 +43,13 @@ class ModelReply(BaseModel):
     def to_reply(self) -> AgentReply:
         options = tuple(self.options) if self.status == "clarify" else ()
         return AgentReply(ReplyStatus(self.status), self.message, options=options)
+
+
+class NamedModelReply(ModelReply):
+    """Та же форма в попытке задачи (с 0.74.0): модель ещё и называет поручение — по имени человек потом обращается к
+    нему («для видео — …»). Вне задачи поля нет: схема и разделы о формате проектов прежние."""
+
+    errand: str = Field(default="", max_length=40, description="Короткое имя этого поручения для человека: 1–2 слова, именительный падеж («видео», «лекция»). Пусто — если имя уже есть.")
+
+    def to_reply(self) -> AgentReply:
+        return replace(super().to_reply(), errand=self.errand.strip())

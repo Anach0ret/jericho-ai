@@ -29,6 +29,8 @@ class Tool[RequestT: ToolRequest](ABC):
         private       поля параметров и ответа с чужим или личным текстом (переписка, текст сообщения): в журнал
                       они не пишутся — там «скрыто: N знаков», модель в этой фразе получает их целиком. Такая
                       ручка кладёт в ответ `memo` — что сделано, без самого текста: его запомнит разговор
+        journal_safe  безопасные поля защищённой выдачи, которые разрешено писать в журнал; по умолчанию нет.
+                      Поля private/private_in скрываются даже при таком разрешении
         outbound      True у ручек, которые могут унести данные наружу: открыть адрес, отправить, скачать, искать
                       в интернете. После личных данных в этой фразе такая ручка — только с «да» (политика риска)
         local         True у ручек, которые отдают модели содержимое файлов с машины пользователя. Если в той же
@@ -59,6 +61,7 @@ class Tool[RequestT: ToolRequest](ABC):
     relays: ClassVar[bool] = False
     skill: str = ""     # какому навыку принадлежит ручка; проставляет ядро, у ручек самого ядра пусто
     in_prompt: bool = False     # руководство навыка уже в общем промпте (`PRELOADED_SKILLS`): модель видит полное описание
+    journal_safe: ClassVar[tuple[str, ...]] = ()
 
     def execute(self, request: RequestT) -> ToolResult:
         """Само действие, без слоёв: отказ вылетает исключением. Вызывает диспетчер — он оборачивает вызов слоями."""
@@ -69,8 +72,12 @@ class Tool[RequestT: ToolRequest](ABC):
 
         Личные поля — скрыты: вопрос попадает в журнал и в напоминания.
         """
-        shown = PrivateFields(self.masked).mask(arguments)
-        return f"{self.name} {json.dumps(shown, ensure_ascii=False, sort_keys=True)}"
+        return f"{self.name} {json.dumps(self.shown(arguments), ensure_ascii=False, sort_keys=True)}"
+
+    def shown(self, arguments: Mapping[str, object]) -> dict[str, object]:
+        """Параметры вызова так, как их видят журнал, аварийная запись и вопрос «да»: скрытые поля — «скрыто: …».
+        Одно место на все три: ручка с параметрами без заранее известных имён (личный MCP-сервер) скрывает их здесь."""
+        return PrivateFields(self.masked).mask(arguments)
 
     @property
     def masked(self) -> tuple[str, ...]:

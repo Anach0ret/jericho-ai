@@ -13,9 +13,10 @@
 | Группа | Имена |
 |---|---|
 | Навык и служба | `SkillConfig`, `SkillSettings`, `ServiceConfig`, `ServiceError`, `SharedServices`, `CoreServices`, `PromptContext`, `Command` |
-| Ручка | `Tool`, `ToolRequest`, `ToolResult`, `ToolRefusal`, `ToolDescription`, `ToolImage`, `ToolCall`, `CallHandler`, `Risk`, `Approval`, `NEEDS_CONFIRM`, `require_consent`, `ConfirmationGate` |
+| Ручка | `Tool`, `ToolRequest`, `ToolResult`, `ToolRefusal`, `ToolDescription`, `ToolImage`, `ToolCall`, `CallHandler`, `Risk`, `Approval`, `NEEDS_CONFIRM`, `require_consent`, `ConfirmationGate`; прочитанный материал и метки выдачи — `Material`, `Coverage`, `ResultLabels` (`ToolResult.reading`, `ToolResult.labelled`, с 0.69.0) |
 | Белый список команд | `Allowlist`, `AllowlistTool`, `CommandRule`, `CommandConsole`, `RunnerConsole` |
 | Службы ядра | `CommandRunner`, `CommandError`, `ForeignText`, `Clock`, `Paths`, `SecretStore`, `MemorySecretStore`, `SecretError`, `PortError`, `RunFacts` (данные события для уведомления, с 0.65.0), `SentLog` (журнал отправленного, с 0.65.0), `Trail` (след поручения для уведомления, с 0.65.0) |
+| Клиент MCP-серверов | `McpServer`, `McpToolRule`, `GoogleLogin` (с 0.78.0), `McpAccess` (с 0.79.0: общий Google-вход и продление для кода проектов), `mcp_connection`, `McpConnection`, `McpReply`, `McpRemoteTool`, `McpUnavailable`, `McpOutcomeUnknown` — службе проекта сервер нужен без ручек модели (с 0.77.0; SDK — extra `mcp-client`) |
 | Ответ и вывод | `AgentReply`, `ReplyStatus`, `Output`, `output_for` |
 | Настройки | `Settings`, `SettingsSection`, `AgentSettings`, `OutputSettings`, `CommandLine`, `ExpandedPath` |
 
@@ -46,7 +47,7 @@
 ### Договор ручки
 
 Атрибуты `Tool` (`name`, `description`, `request_type`, `risk`, `approval`, `service`, `private`, `outbound`,
-`local`, `proves`, `relays` — с 0.62.0), метод `private_in(result)` (с 0.59.0), скрытые поля запроса
+`local`, `proves`, `relays` — с 0.62.0, `journal_safe` — с 0.69.0), метод `private_in(result)` (с 0.59.0), скрытые поля запроса
 `ToolRequest.masked` (с 0.68.0) и что за ними обещано — `docs/tools.md`. Отказы каркаса и их коды: `invalid_parameters`,
 `needs_confirm`, `nobody_to_ask`, `not_allowed_for_user`, `private_needs_trusted_model`, `skill_not_loaded`,
 `tool_timeout`, `tool_failed`, `phrase_deadline_passed` (с 0.64.0).
@@ -61,7 +62,7 @@
 
 - Команды: `jericho startproject`; у проекта — `ask`, `stop`, `prompt`, `log`, `check`, `eval`, `status`,
   `startskill`, `starttool`, `startservice` и команды модулей (`task`, `timers`, `inbox`, `due` …).
-- Коды проверок `jericho.E001`–`jericho.E016`: смысл кода не меняется, новые правила получают новые коды.
+- Коды проверок `jericho.E001`–`jericho.E017`: смысл кода не меняется, новые правила получают новые коды.
 - Формат сообщений папки обмена с транспортом — `docs/inbox.md`.
 
 ## Внутреннее
@@ -88,3 +89,21 @@
 
 Проект берёт каркас по метке версии (`jericho-ai @ git+…@vX.Y.Z`) и обновляется сам, когда готов: перед этим —
 `CHANGELOG.md` от своей версии до новой, затем `uv run pytest -q` и `uv run <проект> check`.
+
+
+С 0.69.0 договор `ToolResult` включает необязательные `material` и `labels` (в конце полей, в `to_dict` не входят),
+методы `reading(Material)` и `labelled(ResultLabels)`. Проверка меток результата в диспетчере обязательна;
+динамические метки могут только усиливать ограничения. Договор и настройки `dialogue` — `docs/tools.md`,
+раздел «Прочитанный материал и повторная выдача»; `read_context(id, start)` — ручка модуля.
+
+### Покрытие в ответе
+
+С 0.70.0 в конце AgentReply добавлено необязательное поле `coverage: str = ""`. Его заполняет код,
+а не форма ответа модели. HandlePhrase выводит его после окончательного оформления подтверждения:
+у clarify сначала вопрос, затем покрытие, у остальных ответов — покрытие перед сообщением.
+
+### Имя поручения в ответе
+
+С 0.74.0 в конце `AgentReply` добавлено необязательное поле `errand: str = ""` — короткое имя поручения, которое
+предложила модель. Его заполняет только форма ответа попытки задачи (модуль `errands`); у ответов вне задачи оно пустое,
+форма ответа и разделы о формате проектов не меняются.
