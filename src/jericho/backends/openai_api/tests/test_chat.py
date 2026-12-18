@@ -11,8 +11,9 @@ from jericho.backends.openai_api.chat import OpenAiModel
 from jericho.backends.tool_loop.key import EnvironmentKey
 from jericho.backends.tool_loop.loop import ToolLoop
 from jericho.backends.tool_loop.testing import DONE, Look, Open
+from jericho.core.agent.entities import ModelSwitch, SwitchReason
 from jericho.core.agent.forms import Brief
-from jericho.core.agent.protocols import AgentBackendError, ModelTimeout
+from jericho.core.agent.protocols import AgentBackendError, ModelTimeout, ModelUnavailable
 from jericho.core.tools.dispatcher import ToolDispatcher
 from jericho.core.tools.middleware import Journal, Refusals
 
@@ -27,10 +28,11 @@ def completion(*calls: tuple[str, str, str]) -> dict[str, object]:
 
 
 class Api:
-    def __init__(self, *responses: dict[str, object] | int) -> None:
-        """Ответ — тело при успехе или код ошибки HTTP: 429 — «лимит исчерпан»."""
+    def __init__(self, *responses: dict[str, object] | int | Exception) -> None:
+        """Ответ — тело при успехе, код ошибки HTTP (429 — «лимит исчерпан») или сбой сети (молчание, обрыв)."""
         self._responses = list(responses)
         self.requests: list[dict[str, object]] = []
+        self.timeouts: list[float] = []      # сколько ждали ответа на каждый запрос
         self.keys: list[str] = []
 
     def client(self, api_key: str) -> openai.OpenAI:
@@ -40,15 +42,18 @@ class Api:
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(json.loads(request.content))
+        self.timeouts.append(request.extensions["timeout"]["read"])
         response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
         if isinstance(response, int):
             return httpx2.Response(response, json={"error": {"message": "quota exceeded", "code": response}})
         return httpx2.Response(200, json=response)
 
 
-def loop(api: Api, model: str = "qwen3", fallback: tuple[str, ...] = ()) -> tuple[ToolLoop, Open]:
+def loop(api: Api, model: str = "qwen3", fallback: tuple[str, ...] = (), wait: float = 30.0) -> tuple[ToolLoop, Open]:
     tool = Open()
-    chat_model = OpenAiModel("http://localhost:11434/v1", model, 1024, EnvironmentKey("", {}), client=api.client, fallback=fallback)
+    chat_model = OpenAiModel("http://localhost:11434/v1", model, 1024, EnvironmentKey("", {}), client=api.client, fallback=fallback, wait=wait)
     return ToolLoop(chat_model, [tool], ToolDispatcher([Journal, Refusals]), Brief().schema(), timeout=30, max_turns=5), tool
 
 
@@ -106,7 +111,7 @@ class TestOpenAiChat:
     def test_last_model_overloaded_is_a_backend_error(self) -> None:
         backend, _ = loop(Api(503, 503), model="flash-lite", fallback=("flash",))
 
-        with pytest.raises(AgentBackendError, match="unavailable of flash"):
+        with pytest.raises(AgentBackendError, match="overloaded of flash"):
             backend.ask("ПРОМПТ", "что с сервером?")
 
     def test_bad_request_is_not_hidden_by_the_fallback(self) -> None:
@@ -121,8 +126,75 @@ class TestOpenAiChat:
     def test_last_model_out_of_limit_is_a_backend_error(self) -> None:
         backend, _ = loop(Api(429, 429), model="flash-lite", fallback=("flash",))
 
-        with pytest.raises(AgentBackendError, match="rate limit of flash"):
+        with pytest.raises(AgentBackendError, match="limit of flash"):
             backend.ask("ПРОМПТ", "открой")
+
+
+def silent() -> httpx2.ReadTimeout:
+    return httpx2.ReadTimeout("model is silent")
+
+
+class TestModelThatDoesNotAnswer:
+    """18.12.2026: Gemini Flash три дня молчала без ошибки HTTP — весь срок фразы уходил на неё, Flash Lite не спрашивалась."""
+
+    def test_silent_model_hands_the_turn_to_the_next_after_its_share(self) -> None:
+        api = Api(silent(), completion(("a", "open", '{"what": "ютуб"}')), completion(("b", "reply", json.dumps(DONE))))
+        backend, tool = loop(api, model="flash", fallback=("flash-lite",), wait=7)
+
+        answer = backend.ask("ПРОМПТ", "открой ютуб")
+
+        assert answer.structured == DONE and tool.opened == ["ютуб"]
+        assert [request["model"] for request in api.requests] == ["flash", "flash-lite", "flash-lite"]
+        assert api.timeouts[0] == 7 and api.timeouts[1] > 7      # молчащая ждала свою долю, последняя — весь остаток
+        assert answer.switches == (ModelSwitch("flash", "flash-lite", SwitchReason.NO_ANSWER, 7),)
+        assert answer.meta["model"] == "flash-lite"              # в журнале — та, что ответила
+
+    def test_lost_connection_hands_the_turn_to_the_next(self) -> None:
+        api = Api(httpx2.ConnectError("no route to host"), completion(("b", "reply", json.dumps(DONE))))
+        backend, _ = loop(api, model="flash", fallback=("flash-lite",))
+
+        assert backend.ask("ПРОМПТ", "как сервер?").switches == (ModelSwitch("flash", "flash-lite", SwitchReason.NO_CONNECTION),)
+
+    def test_each_silent_model_gets_its_share_and_the_last_answers(self) -> None:
+        api = Api(silent(), silent(), completion(("b", "reply", json.dumps(DONE))))
+        backend, _ = loop(api, model="flash", fallback=("flash-2", "flash-lite"), wait=5)
+
+        answer = backend.ask("ПРОМПТ", "как сервер?")
+
+        assert [switch.next for switch in answer.switches] == ["flash-2", "flash-lite"] and api.timeouts[:2] == [5, 5]
+
+    def test_spare_model_is_asked_once_without_sdk_retries(self) -> None:
+        """Повтор SDK молчащей модели — ещё доля срока впустую: повтор — это следующая модель."""
+        api = Api(silent(), completion(("b", "reply", json.dumps(DONE))))
+        model = OpenAiModel("http://localhost:11434/v1", "flash", 1024, EnvironmentKey("", {}), fallback=("flash-lite",),
+                            client=lambda key: openai.OpenAI(base_url="http://localhost:11434/v1", api_key=key, max_retries=2,
+                                                             http_client=httpx2.Client(transport=httpx2.MockTransport(api._handle))))  # pyright: ignore[reportPrivateUsage]
+        ToolLoop(model, [Open()], ToolDispatcher([Journal, Refusals]), Brief().schema(), timeout=30, max_turns=5).ask("ПРОМПТ", "привет")
+
+        assert [request["model"] for request in api.requests] == ["flash", "flash-lite"]
+
+    def test_last_silent_model_is_out_of_time(self) -> None:
+        """Последняя ждала весь остаток: это вышедший срок фразы, запасному бэкенду уже некогда."""
+        backend, _ = loop(Api(silent(), silent()), model="flash", fallback=("flash-lite",))
+
+        with pytest.raises(ModelTimeout, match="flash-lite did not answer"):
+            backend.ask("ПРОМПТ", "как сервер?")
+
+    def test_last_model_without_connection_goes_to_the_spare_backend(self) -> None:
+        """Нет связи ни с одной моделью адреса — `ModelUnavailable`: запасной бэкенд (`agent.fallback_backends`) возьмёт."""
+        backend, _ = loop(Api(httpx2.ConnectError("down")), model="flash")
+
+        with pytest.raises(ModelUnavailable) as raised:
+            backend.ask("ПРОМПТ", "как сервер?")
+        assert raised.value.reason is SwitchReason.NO_CONNECTION
+
+    def test_switch_is_journaled_with_its_reason(self, caplog: pytest.LogCaptureFixture) -> None:
+        backend, _ = loop(Api(silent(), completion(("b", "reply", json.dumps(DONE)))), model="flash", fallback=("flash-lite",), wait=7)
+
+        backend.ask("ПРОМПТ", "привет")
+
+        data = next(record.data for record in caplog.records if record.getMessage() == "model_switched")  # pyright: ignore[reportAttributeAccessIssue]
+        assert data["model"] == "flash" and data["next"] == "flash-lite" and data["reason"] == "no_answer" and data["seconds"] == 7
 
 
 class TestModelsShareTheTime:

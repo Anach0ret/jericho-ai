@@ -128,6 +128,14 @@ class TestSteps:
         assert "closed" not in result.data and plan is not None and plan.next is None
         assert PlansLine(plans).values()["plans"].endswith("сделано 2 из 2; открытых шагов нет, не вышли шаги 2")
 
+    def test_outcome_with_attempt_details_fits_and_an_essay_is_refused(self) -> None:
+        plans = saved()
+        # Настоящий итог шага из журнала 14.12.2026 — около 250 знаков; при пределе 200 модель тратила ход на повтор.
+        detailed = "AIM 266: попытка завершена (review.php, attempt 53976), 4 из 5 верно, оценка 8 из 10. " * 3
+
+        assert execute(MarkStep(plans), {"step": 1, "state": "done", "outcome": detailed}).ok
+        assert execute(MarkStep(plans), {"step": 2, "state": "done", "outcome": "я" * 501}).error == "invalid_parameters"
+
     def test_step_beyond_the_plan_is_refused(self) -> None:
         result = execute(MarkStep(saved()), {"step": 4, "state": "done"})
 

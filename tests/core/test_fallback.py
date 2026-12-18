@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from jericho.core.agent.entities import BackendAnswer
+from jericho.core.agent.entities import BackendAnswer, ModelSwitch, SwitchReason
 from jericho.core.agent.fallback import FallbackBackend, NamedBackend
 from jericho.core.agent.protocols import AgentBackendError, ModelUnavailable
 from jericho.core.journal.entities import JournalEntry
@@ -41,9 +41,29 @@ class TestFallbackBackend:
     def test_limit_of_the_main_model_hands_the_phrase_to_the_spare(self) -> None:
         spare = Backend()
 
-        answer = chain(Backend(ModelUnavailable("usage limit reached")), spare).ask("ПРОМПТ", "открой ютуб")
+        answer = chain(Backend(ModelUnavailable("usage limit reached", SwitchReason.LIMIT)), spare).ask("ПРОМПТ", "открой ютуб")
 
-        assert answer == BackendAnswer(DONE, {"num_turns": 2, "backend": "openai_api"}) and spare.asked == 1
+        switch = ModelSwitch("claude_cli", "openai_api", SwitchReason.LIMIT)
+        assert answer == BackendAnswer(DONE, {"num_turns": 2, "backend": "openai_api"}, (switch,)) and spare.asked == 1
+
+    def test_switches_inside_the_spare_follow_the_hand_over(self) -> None:
+        """Запасной бэкенд сам перешёл к своей запасной модели: пользователь узнает о каждом переходе, по порядку."""
+        inner = ModelSwitch("flash", "flash-lite", SwitchReason.NO_ANSWER, 30)
+
+        class Spare(Backend):
+            def ask(self, system_prompt: str, phrase: str) -> BackendAnswer:
+                return BackendAnswer(DONE, {}, (inner,))
+
+        answer = chain(Backend(ModelUnavailable("down", SwitchReason.NO_CONNECTION)), Spare()).ask("ПРОМПТ", "как сервер?")
+
+        assert answer.switches == (ModelSwitch("claude_cli", "openai_api", SwitchReason.NO_CONNECTION), inner)
+
+    def test_switch_is_journaled_with_its_reason(self, caplog: pytest.LogCaptureFixture) -> None:
+        chain(Backend(ModelUnavailable("quiet", SwitchReason.NO_ANSWER, 30)), Backend()).ask("ПРОМПТ", "привет")
+
+        data = next(record.data for record in caplog.records if record.getMessage() == "backend_switched")  # pyright: ignore[reportAttributeAccessIssue]
+        assert data["backend"] == "claude_cli" and data["next"] == "openai_api"
+        assert data["reason"] == "no_answer" and data["seconds"] == 30
 
     def test_main_model_answers_and_the_spare_is_not_asked(self) -> None:
         spare = Backend()

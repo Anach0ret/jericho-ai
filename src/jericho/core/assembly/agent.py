@@ -76,7 +76,7 @@ def build_agent(
     confirm = partial(toolset.dispatcher.call, confirm_tool, {}) if settings.agent.consent_without_model else None
     handle_phrase = HandlePhrase(
         prompts, _model(backends, toolset, state), layers, lock, form, attended=installation.attended,
-        consent=AnswerWithoutModel(PhraseConsent(state.gate), confirm, wording),
+        consent=AnswerWithoutModel(PhraseConsent(state.gate), confirm, wording, continues=settings.agent.continue_after_yes),
         journal=PhraseJournal(PrivateRun(state.journal, state.run_id), private_replies(state), state.run_id),
         question=AskedQuestion(state.gate, wording), wording=wording, deadline=state.phrase_deadline,
     )

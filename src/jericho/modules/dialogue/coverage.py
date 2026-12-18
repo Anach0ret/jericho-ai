@@ -33,7 +33,9 @@ class ContextRead(ToolResult):
 
 
 class ReadCoverages:
-    """Читается и в процессе фразы: сервер ручек пишет тот же журнал. Повторы частей одного снимка объединяются."""
+    """Читается и в процессе фразы: сервер ручек пишет тот же журнал. Повторы частей одного снимка объединяются.
+    В строку попадает неполное (прочитано меньше, чем есть, объём неизвестен, снимок сохранён не целиком) и полное,
+    если ручка просила его подтверждать (`Coverage.report_whole`)."""
 
     def __init__(self, journal: JournalReader, run: str, user: str) -> None:
         self._journal, self._run, self._user = journal, run, user
@@ -53,7 +55,10 @@ class ReadCoverages:
             count = data.get("coverage")
             if not isinstance(count, dict):
                 continue
-            coverage = Coverage(count["taken"], count["unit"], count.get("total"))
+            coverage = Coverage.from_dict(count)
+            whole = bool(data.get("whole"))
+            if coverage.complete and whole and not coverage.report_whole:
+                continue  # прочитано всё, а ручка не просила это подтверждать — строка была бы шумом
             amount = f"{coverage.taken} из {coverage.total} {coverage.unit}" if coverage.total is not None else f"{coverage.taken} {coverage.unit} (всего неизвестно)"
-            found[str(data["id"])] = amount + ("; снимок сохранён не полностью" if not data.get("whole") else "")
+            found[str(data["id"])] = amount + ("" if whole else "; снимок сохранён не полностью")
         return f"Покрытие выборки: {'; '.join(found.values())}" if found else ""

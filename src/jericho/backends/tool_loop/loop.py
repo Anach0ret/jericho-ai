@@ -20,7 +20,7 @@ from typing import Any
 
 from jericho.backends.tool_loop.entities import CallAnswer, ToolCall, ToolSpec, Usage
 from jericho.backends.tool_loop.protocols import ChatModel
-from jericho.core.agent.entities import BackendAnswer
+from jericho.core.agent.entities import BackendAnswer, ModelSwitch
 from jericho.core.agent.protocols import AgentBackendError, ModelTimeout
 from jericho.core.services.phrase_deadline import PhraseDeadline
 from jericho.core.skills.load_skill import brief_description
@@ -80,13 +80,14 @@ class ToolLoop:
         left = self._phrase.left()
         deadline = self._clock() + (self._timeout if left is None else min(self._timeout, left))
         chat = self._model.chat(system_prompt, phrase, self._specs)
-        usage, made, retried = Usage(), list[dict[str, object]](), False
+        usage, made, retried, switches = Usage(), list[dict[str, object]](), False, list[ModelSwitch]()
         for turns in range(1, self._max_turns + 1):
             left = deadline - self._clock()
             if left <= 0:
                 raise ModelTimeout(f"model did not answer within {self._timeout:g} s")
             turn = chat.turn(left)
             usage += turn.usage
+            switches += turn.switches
             replies = [call for call in turn.calls if call.name == self.REPLY]
             actions = [call for call in turn.calls if call.name != self.REPLY]
             # Слабая модель пишет ответ текстом, а не вызовом: форма та же, его проверит форма ответа.
@@ -96,8 +97,8 @@ class ToolLoop:
             if reply is not None:
                 problem = self._problem(reply)
                 if problem is None or retried:
-                    meta = {**self._meta(turns, made, usage), **({"reply_as_text": True} if written is not None else {})}
-                    return BackendAnswer(reply, {**meta, **({"reply_retried": True} if retried else {})})
+                    meta = {**self._meta(turns, made, usage, switches), **({"reply_as_text": True} if written is not None else {})}
+                    return BackendAnswer(reply, {**meta, **({"reply_retried": True} if retried else {})}, tuple(switches))
                 retried = True
                 if written is not None:
                     chat.remind(f"{self.RETRY}: {problem}")
@@ -172,8 +173,9 @@ class ToolLoop:
             return text
         return text[len(fence) : -len(fence)].removeprefix(cls._FENCE_TAG).strip()
 
-    def _meta(self, turns: int, made: list[dict[str, object]], usage: Usage) -> dict[str, object]:
+    def _meta(self, turns: int, made: list[dict[str, object]], usage: Usage, switches: Sequence[ModelSwitch]) -> dict[str, object]:
+        """`model` — та, что ответила: после перехода к запасной это уже не модель из настроек."""
         return {
-            "model": self._model.name, "num_turns": turns, "calls": made,
+            "model": switches[-1].next if switches else self._model.name, "num_turns": turns, "calls": made,
             "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "cached_tokens": usage.cached_tokens,
         }

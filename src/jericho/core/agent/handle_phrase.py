@@ -99,17 +99,35 @@ class HandlePhrase:
         heard = self._consent.hear(phrase, question) if self._consent is not None and self._attended else Heard()
         message = phrase if self._attended else f"{phrase}\n\n{self.UNATTENDED_NOTE}"
         answered = self._consent is not None and self._consent.answers(heard)
-        handler = chain(self._layers, partial(self._consent, heard)) if answered and self._consent is not None else self._handler
+        handler = chain(self._layers, partial(self._answered, heard)) if answered else self._handler
         try:
             outcome = handler(Task(text=phrase, message=message, attended=self._attended, reply_to=reply_to))
         except KeyboardInterrupt:     # `stop` или Ctrl+C: слои не запоминают оборванное поручение
             outcome = Outcome(AgentReply(ReplyStatus.STOPPED, self._wording.stopped), {"stopped": True})
-        reply = self._question.settle(outcome.reply) if self._question is not None else outcome.reply
-        if reply.coverage:
-            parts = (reply.message, reply.coverage) if reply.status is ReplyStatus.CLARIFY else (reply.coverage, reply.message)
-            reply = replace(reply, message="\n".join(part for part in parts if part))
+        reply = self._with_notes(self._question.settle(outcome.reply) if self._question is not None else outcome.reply)
         details = {**outcome.details, **({"consent": heard.answer} if heard else {}), **({} if self._attended else {"unattended": True})}
         return self._journal.record(phrase, reply, details, round((time.perf_counter() - started) * 1000))
+
+    @staticmethod
+    def _with_notes(reply: AgentReply) -> AgentReply:
+        """Служебные строки кода — к окончательно оформленному ответу: покрытие чтения перед сообщением (у вопроса —
+        после него), строка о запасной модели — в конце."""
+        parts = (reply.message, reply.coverage) if reply.status is ReplyStatus.CLARIFY else (reply.coverage, reply.message)
+        message = "\n".join(part for part in (*parts, reply.switched) if part)
+        return replace(reply, message=message) if message != reply.message else reply
+
+    def _answered(self, heard: Heard, task: Task) -> Outcome:
+        """«Да» и «нет» — словами кода; выполненное «да» с пометкой «продолжить» доводит модель: от просьбы могли
+        остаться шаги (журнал 06.12.2026: «создай папку, потом удали» — после «да» удаление терялось). Не вышло у
+        модели — ответ кода: действие-то выполнено."""
+        assert self._consent is not None
+        done = self._consent(heard, task)
+        if not done.details.get("continues"):
+            return done
+        went_on = self._ask(replace(task, message=f"{task.message}\n\n{self._wording.after_yes.format(done=done.reply.message)}"))
+        if went_on.reply.status is ReplyStatus.FAILED:
+            return replace(done, details={**done.details, "continuation_error": went_on.details.get("error", went_on.reply.message)})
+        return Outcome(went_on.reply, {**done.details, **went_on.details})
 
     def _ask(self, task: Task) -> Outcome:
         """Ответ модели и сведения о запросе для журнала (число ходов, стоимость либо текст ошибки)."""
@@ -117,7 +135,10 @@ class HandlePhrase:
         try:
             answer = self._backend.ask(self._prompts.build(), task.message)
             details.update(answer.meta)      # сведения о запросе нужны в журнале, даже если ответ не разобрался
-            return Outcome(self._form.parse(answer.structured), details)
+            if answer.switches:
+                details["switched"] = [switch.to_dict() for switch in answer.switches]
+            reply = self._form.parse(answer.structured)
+            return Outcome(replace(reply, switched=self._wording.switch_note(answer.switches)), details)
         except ModelTimeout as error:
             return Outcome(AgentReply(ReplyStatus.FAILED, self._wording.timeout), {**details, "error": str(error)})
         except (AgentBackendError, ValueError) as error:

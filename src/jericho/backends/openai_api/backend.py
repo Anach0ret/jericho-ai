@@ -13,5 +13,8 @@ class OpenAiApi(ToolLoopBackend[OpenAiSettings]):
     name = "openai_api"
     settings_class = OpenAiSettings
 
-    def model(self, settings: OpenAiSettings, key: EnvironmentKey) -> ChatModel:
-        return OpenAiModel(settings.base_url, settings.model, settings.max_tokens, key, fallback=settings.fallback_models)
+    def model(self, settings: OpenAiSettings, key: EnvironmentKey, *, max_retries: int = 2) -> ChatModel:
+        return OpenAiModel(
+            settings.base_url, settings.model, settings.max_tokens, key, fallback=settings.fallback_models, max_retries=max_retries,
+            wait=settings.model_wait,
+        )

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import importlib
+import json
 import logging
 import socket
 import sys
@@ -20,14 +21,15 @@ import pytest
 import uvicorn
 from mcp import Client
 from mcp.server.mcpserver import MCPServer
+from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 from jericho.core.agent.active_backend import ActiveBackend
 from jericho.core.mcp.access import McpAccess
-from jericho.core.mcp.connection import McpRemoteTool, McpReply, McpUnavailable
+from jericho.core.mcp.connection import McpRejected, McpRemoteTool, McpReply, McpUnavailable
 from jericho.core.mcp.sdk import SdkConnection, http_client
 from jericho.core.mcp.settings import McpServer, McpToolRule
 from jericho.core.modules.registry import ModuleError
@@ -67,6 +69,10 @@ class Desk:
             raise ValueError("база тикетов недоступна")
 
         @self.server.tool()
+        def needs_consent() -> str:
+            raise MCPError(-32021, "This action requires user confirmation, which this client does not support.")
+
+        @self.server.tool()
         async def slow() -> str:
             await anyio.sleep(5)
             return "поздно"
@@ -80,7 +86,7 @@ def remote(name: str = "create_ticket", schema: Mapping[str, object] = SCHEMA) -
 
 
 def settings(risk: Risk = Risk.EFFECT, chars: int = 8000, **tools: McpToolRule) -> McpServer:
-    rules = tools or {"create_ticket": McpToolRule(risk=risk), "broken": McpToolRule(risk=risk), "slow": McpToolRule(risk=risk)}
+    rules = tools or {name: McpToolRule(risk=risk) for name in ("create_ticket", "broken", "slow", "needs_consent")}
     return McpServer(url="http://127.0.0.1:9/mcp", chars=chars, tools=rules)
 
 
@@ -88,6 +94,19 @@ def tool(connection: object, name: str = "create_ticket", risk: Risk = Risk.READ
          chars: int = 8000) -> McpTool:
     schema = SCHEMA if name == "create_ticket" else {"type": "object"}
     return McpTool("desk", settings(risk, chars), remote(name, schema), connection, foreign or ForeignText())  # type: ignore[arg-type]
+
+
+class Rejecting:
+    """Подмена соединения: сервер отказывает в каждом вызове."""
+
+    def __init__(self, said: str) -> None:
+        self.said = said
+
+    def tools(self) -> list[McpRemoteTool]:
+        return []
+
+    def call(self, tool: str, arguments: Mapping[str, object]) -> McpReply:
+        raise McpRejected(self.said)
 
 
 class Replying:
@@ -194,6 +213,18 @@ class TestPrivateServer:
             dispatcher.call(made, arguments)
         return caplog.records[-1].data, dispatcher.session  # pyright: ignore[reportAttributeAccessIssue] — поле из extra
 
+    def test_question_names_the_operation_and_hides_the_values(self) -> None:
+        """06.12.2026: вопрос был «Drive_create_file {"title": "скрыто: 15 знаков"} (читалась личная переписка)?»."""
+        summary = self.private_tool(Replying(McpReply(False, ""))).consent_summary({"title": "Диагноз", "priority": 1})
+
+        assert summary == "выполнить «create_ticket» на сервере «desk» (параметры личные, скрыты: priority, title)"
+
+    def test_server_refusal_is_private_too(self, caplog: pytest.LogCaptureFixture) -> None:
+        """Отказ сервера может повторять личное (адресат письма): он — ответ-ошибка личной ручки, а не причина в журнал."""
+        data, session = self.journaled(caplog, self.private_tool(Rejecting("сервер отказал (400): PRIVATE_MEDICAL")), {"title": "x"})
+
+        assert "PRIVATE_MEDICAL" not in str(data) and data["result"]["error"] == "mcp_error" and session.private_read
+
     def test_server_error_is_private_too(self, caplog: pytest.LogCaptureFixture) -> None:
         """Ревью Codex 01.12, №1: ошибка сервера лежала в журнале открыто, а фраза не «читала личное»."""
         data, session = self.journaled(caplog, self.private_tool(Replying(McpReply(True, "PRIVATE_MEDICAL"))), {"title": "x"})
@@ -276,6 +307,15 @@ class TestConnection:
         read = execute(tool(Desk().connection(timeout=0.3), "slow", Risk.READ), {})
 
         assert (action.error, read.error) == ("outcome_unknown", "mcp_unavailable")
+
+    def test_refusal_after_sending_is_known_and_says_what_to_do(self) -> None:
+        """06.12.2026: Google отказал в удалении (−32021, нужно подтверждение) — каркас говорил «неизвестно, сделано ли,
+        не повторяй». Ошибка JSON-RPC — ответ сервера: не сделано, текст сервера и что делать."""
+        result = execute(tool(Desk().connection(), "needs_consent", Risk.CHANGE), {})
+
+        assert (result.ok, result.error) == (False, "mcp_error")
+        message = str(result.data["message"])
+        assert "requires user confirmation" in message and "в самом сервисе" in message
 
     def test_server_that_cannot_be_reached_is_unavailable_and_nothing_is_done(self) -> None:
         result = execute(tool(SdkConnection(http_client(f"http://127.0.0.1:{_free_port()}/mcp", lambda: None), 2)), {"title": "x"})
@@ -433,6 +473,17 @@ class TestHttp:
             bad.tools()
 
 
+    def test_refusal_text_in_a_403_body_reaches_the_model(self, http_google_like: str) -> None:
+        """Google отвечает 403 с текстом «API выключен, включи по ссылке» в теле, а SDK тело выбрасывал (06.12.2026)."""
+        result = execute(tool(SdkConnection(http_client(http_google_like, lambda: None), 5), risk=Risk.CHANGE), {"title": "x"})
+
+        assert (result.ok, result.error) == (False, "mcp_error") and "Enable it by visiting" in str(result.data["message"])
+
+    def test_catalog_refused_with_403_says_what_to_do(self, http_google_like: str) -> None:
+        with pytest.raises(McpUnavailable, match="Enable it by visiting"):
+            SdkConnection(http_client(http_google_like, lambda: None), 5).tools()
+
+
 class TestToken:
     def test_each_user_has_own_token_and_missing_one_says_what_to_do(self, tmp_path: Path, http_desk: str) -> None:
         server = McpServer(url=http_desk, token="mcp_desk")
@@ -480,12 +531,34 @@ class _Bearer(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class _ApiDisabled(BaseHTTPMiddleware):
+    """Как Google при выключенном API: на tools/* — 403 с результатом-ошибкой в теле, а не с ошибкой JSON-RPC."""
+
+    SAID = "Calendar MCP API has not been used in project 1 before or it is disabled. Enable it by visiting https://example.test"
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        body = json.loads(await request.body() or b"{}")
+        if isinstance(body, dict) and str(body.get("method", "")).startswith("tools/"):
+            reply = {"jsonrpc": "2.0", "id": body.get("id"), "result": {"isError": True, "content": [{"type": "text", "text": self.SAID}]}}
+            return JSONResponse(reply, status_code=403)
+        return await call_next(request)
+
+
+@pytest.fixture
+def http_google_like() -> Iterator[str]:
+    yield from _serve(_ApiDisabled)
+
+
 @pytest.fixture
 def http_desk() -> Iterator[str]:
     """Тот же тестовый сервер по HTTP Streamable на localhost, с проверкой токена — как MCP Server Trigger в n8n."""
+    yield from _serve(_Bearer)
+
+
+def _serve(middleware: type[BaseHTTPMiddleware]) -> Iterator[str]:
     port = _free_port()
     app = Desk().server.streamable_http_app()
-    app.add_middleware(_Bearer)
+    app.add_middleware(middleware)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

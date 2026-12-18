@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from jericho.core.agent.entities import BackendAnswer
+from jericho.core.agent.entities import BackendAnswer, SwitchReason
 
 
 class AgentBackendError(Exception):
@@ -17,8 +17,14 @@ class ModelTimeout(AgentBackendError):
 
 
 class ModelUnavailable(AgentBackendError):
-    """Модель не взялась за поручение: исчерпан лимит или она перегружена. Другой бэкенд может справиться —
-    если в настройках есть запасной (`agent.fallback_backends`), поручение уходит ему."""
+    """Модель не дала ответа: исчерпан лимит, перегружена, нет связи или молчит дольше своей доли срока. Другой
+    бэкенд может справиться — если в настройках есть запасной (`agent.fallback_backends`), поручение уходит ему.
+    `reason` — почему (с 0.83.0): его увидит пользователь в строке о запасной модели."""
+
+    def __init__(self, message: str, reason: SwitchReason = SwitchReason.UNAVAILABLE, seconds: float = 0.0) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.seconds = seconds
 
 
 class AgentBackend(Protocol):

@@ -10,8 +10,9 @@ from jericho.backends.anthropic_api.chat import AnthropicModel
 from jericho.backends.tool_loop.key import EnvironmentKey
 from jericho.backends.tool_loop.loop import ToolLoop
 from jericho.backends.tool_loop.testing import DONE, FRAME, Look, Open
+from jericho.core.agent.entities import SwitchReason
 from jericho.core.agent.forms import Brief
-from jericho.core.agent.protocols import AgentBackendError
+from jericho.core.agent.protocols import AgentBackendError, ModelTimeout, ModelUnavailable
 from jericho.core.tools.dispatcher import ToolDispatcher
 from jericho.core.tools.middleware import Journal, Refusals
 
@@ -31,7 +32,7 @@ def tool_use(id: str, name: str, arguments: object) -> dict[str, object]:
 class Api:
     """Сеть, которая отвечает заранее заданными ответами и запоминает запросы."""
 
-    def __init__(self, *responses: tuple[int, dict[str, object]]) -> None:
+    def __init__(self, *responses: tuple[int, dict[str, object]] | Exception) -> None:
         self._responses = list(responses)
         self.requests: list[dict[str, object]] = []
 
@@ -41,7 +42,10 @@ class Api:
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(json.loads(request.content))
-        status, body = self._responses.pop(0)
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):      # сбой сети: молчание или обрыв
+            raise response
+        status, body = response
         return httpx2.Response(status, json=body)
 
 
@@ -96,6 +100,27 @@ class TestAnthropicChat:
 
         with pytest.raises(AgentBackendError, match="Anthropic API"):
             loop(api)[0].ask("ПРОМПТ", "привет")
+
+    @pytest.mark.parametrize(("status", "kind", "reason"), [
+        (429, "rate_limit_error", SwitchReason.LIMIT), (529, "overloaded_error", SwitchReason.OVERLOADED),
+        (500, "api_error", SwitchReason.OVERLOADED),
+    ])
+    def test_limit_and_overload_go_to_the_spare_backend_with_a_reason(self, status: int, kind: str, reason: SwitchReason) -> None:
+        api = Api((status, {"type": "error", "error": {"type": kind, "message": "try later"}}))
+
+        with pytest.raises(ModelUnavailable) as raised:
+            loop(api)[0].ask("ПРОМПТ", "привет")
+        assert raised.value.reason is reason
+
+    def test_no_connection_goes_to_the_spare_backend(self) -> None:
+        """Раньше обрыв был сбоем фразы: запасной бэкенд (`agent.fallback_backends`) его не получал (задача 136)."""
+        with pytest.raises(ModelUnavailable) as raised:
+            loop(Api(httpx2.ConnectError("down")))[0].ask("ПРОМПТ", "привет")
+        assert raised.value.reason is SwitchReason.NO_CONNECTION
+
+    def test_silence_through_the_whole_time_left_is_out_of_time(self) -> None:
+        with pytest.raises(ModelTimeout):
+            loop(Api(httpx2.ReadTimeout("silent")))[0].ask("ПРОМПТ", "привет")
 
     def test_without_the_key_the_assistant_says_where_to_put_it(self) -> None:
         with pytest.raises(AgentBackendError, match="ANTHROPIC_API_KEY"):

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from jericho.core.agent.active_backend import ActiveBackend
-from jericho.core.agent.entities import BackendAnswer
+from jericho.core.agent.entities import BackendAnswer, ModelSwitch
 from jericho.core.agent.protocols import AgentBackend, ModelTimeout, ModelUnavailable
 from jericho.core.services.phrase_deadline import PhraseDeadline
 
@@ -48,29 +48,40 @@ class FallbackBackend:
         self._deadline = deadline or PhraseDeadline()
 
     def ask(self, system_prompt: str, phrase: str) -> BackendAnswer:
-        failed = self._first
+        failed, switches = self._first, list[ModelSwitch]()
         try:
-            return self._answer(self._first, system_prompt, phrase)
+            return self._answer(self._first, system_prompt, phrase, switches)
         except ModelUnavailable as error:
             failure = error
         for spare in self._spares:
-            self._hand_over(failure, failed, spare)
+            switches.append(self._hand_over(failure, failed, spare))
             try:
-                return self._answer(spare, system_prompt, phrase)
+                return self._answer(spare, system_prompt, phrase, switches)
             except ModelUnavailable as error:
                 failure, failed = error, spare
         raise failure
 
-    def _answer(self, named: NamedBackend, system_prompt: str, phrase: str) -> BackendAnswer:
+    def _answer(self, named: NamedBackend, system_prompt: str, phrase: str, switches: list[ModelSwitch]) -> BackendAnswer:
+        """Ответ бэкенда с его именем и всеми переходами фразы: сначала между бэкендами, затем внутри ответившего."""
         self._active.name = named.name
         answer = named.backend.ask(system_prompt, phrase)
-        return BackendAnswer(answer.structured, {**answer.meta, "backend": named.name})
+        return BackendAnswer(answer.structured, {**answer.meta, "backend": named.name}, (*switches, *answer.switches))
 
-    def _hand_over(self, failure: ModelUnavailable, failed: NamedBackend, spare: NamedBackend) -> None:
+    def _hand_over(self, failure: ModelUnavailable, failed: NamedBackend, spare: NamedBackend) -> ModelSwitch:
         """Передаёт поручение запасному — или оставляет сбой, если повтор сделал бы что-то второй раз."""
         if self._deadline.passed():
             raise ModelTimeout(f"{failure}; not handed to {spare.name}: the phrase is out of time") from failure
         done = self._actions.done()
         if done:
-            raise ModelUnavailable(f"{failure}; not handed to {spare.name}: already done in this phrase — {', '.join(done)}") from failure
-        logger.warning("backend_switched", extra={"data": {"backend": failed.name, "next": spare.name, "error": str(failure)[:300]}})
+            raise ModelUnavailable(
+                f"{failure}; not handed to {spare.name}: already done in this phrase — {', '.join(done)}", failure.reason, failure.seconds,
+            ) from failure
+        switch = ModelSwitch(failed.name, spare.name, failure.reason, failure.seconds)
+        logger.warning("backend_switched", extra={"data": {**self._named(switch), "error": str(failure)[:300]}})
+        return switch
+
+    @staticmethod
+    def _named(switch: ModelSwitch) -> dict[str, object]:
+        """Поля события `backend_switched` прежние (`backend`, `next`) — по ним ищут в журнале; причина — новая."""
+        data = switch.to_dict()
+        return {"backend": data.pop("model"), **data}

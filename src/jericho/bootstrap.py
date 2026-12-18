@@ -18,6 +18,7 @@ from jericho.core.agent.entry import Attempt
 from jericho.core.assembly.agent import Agent, build_agent
 from jericho.core.assembly.commands import build_commands as build_core_commands
 from jericho.core.assembly.installation import Installation
+from jericho.core.assembly.models import build_model_access
 from jericho.core.assembly.modules import load_modules, ready_modules
 from jericho.core.assembly.skills import SkillSet, build_skills
 from jericho.core.assembly.state import State, build_state
@@ -59,6 +60,7 @@ def _assemble(installation: Installation) -> _Built:
     """Одна точка сборки: состояние → модули → навыки → ручки → агент. Порядок — условие правильной работы."""
     settings = installation.settings()
     state = build_state(settings, installation)
+    state = replace(state, services=replace(state.services, models=build_model_access(settings, state)))
     modules = load_modules(settings)
     skills = build_skills(settings, state, modules)
     ready_modules(modules, settings, state, skills.installed, installation)

@@ -45,7 +45,7 @@ guarantees are for Linux — see [Platforms](#platforms). The framework is insta
 name `jericho` on PyPI belongs to another package).
 
 ```bash
-uvx --from git+https://github.com/Anach0ret/jericho-ai@v0.79.3 jericho startproject my-assistant
+uvx --from git+https://github.com/Anach0ret/jericho-ai@v0.83.0 jericho startproject my-assistant
 cd my-assistant
 uv sync
 uv run my_assistant ask "hello"      # the "scripted" backend: no model, no key
@@ -193,6 +193,7 @@ All documents are in Russian.
 - **First assistant, step by step:** [docs/first-assistant.md](docs/first-assistant.md)
 - **Security model:** [docs/security.md](docs/security.md) · **decisions index:** [docs/decisions.md](docs/decisions.md)
 - **What is public and how versions change:** [docs/stability.md](docs/stability.md)
+- Structured model calls from skills and services — [docs/models.md](docs/models.md)
 - Tool contract — [docs/tools.md](docs/tools.md) · structure checks — [docs/checks.md](docs/checks.md) ·
   backends — [docs/backends.md](docs/backends.md) · eval phrases — [docs/evals.md](docs/evals.md) ·
   unattended tasks — [docs/tasks.md](docs/tasks.md) · requests through a bot — [docs/inbox.md](docs/inbox.md)

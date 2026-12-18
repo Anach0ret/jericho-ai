@@ -25,7 +25,7 @@ class ClaudeCli(BackendConfig):
     def ready(self, services: BackendServices) -> None:
         self._claude = services.settings.section(self.name, ClaudeSettings)
         self._services = services
-        if self.READS_THE_WEB & set(self._claude.builtin_tools):
+        if not services.plain and self.READS_THE_WEB & set(self._claude.builtin_tools):
             services.foreign.read_from("web_search")
 
     def backend(self) -> AgentBackend:
