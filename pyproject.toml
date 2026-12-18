@@ -1,6 +1,6 @@
 [project]
 name = "jericho-ai"
-version = "0.83.0"
+version = "0.83.1"
 description = "Каркас для ассистентов: модель получает набор действий, каждое проходит проверки в коде и остаётся в журнале"
 authors = [
     { name = "Anach0ret" }
@@ -10,7 +10,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 # Сам каркас требует только это. Остальное — наборами: бэкенд и модули ставят своё.
 dependencies = [
-    "filelock>=4.2",
+    "filelock>=4.3",
     "platformdirs>=4.5",
     "tzdata>=2025.2; sys_platform == 'win32'",      # у Windows нет базы часовых поясов — zoneinfo берёт её отсюда
     "pydantic>=2.14",
