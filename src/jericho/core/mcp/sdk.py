@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
@@ -17,10 +18,21 @@ import anyio.to_thread
 import httpx2
 from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
+from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, MISSING_REQUIRED_CLIENT_CAPABILITY, REQUEST_TIMEOUT
 
-from jericho.core.mcp.connection import McpOutcomeUnknown, McpRemoteTool, McpReply, McpUnavailable
+from jericho.core.mcp.connection import McpOutcomeUnknown, McpRejected, McpRemoteTool, McpReply, McpUnavailable
 
 _REFUSED = frozenset({401, 403})
+# Коды, по которым не понять, выполнил ли сервер вызов: обрыв, срок, сбой сервера (и заглушка SDK вместо 5xx). Остальные
+# ошибки JSON-RPC — ответ сервера на сам запрос: вызов не выполнен.
+_NO_VERDICT = frozenset({CONNECTION_CLOSED, REQUEST_TIMEOUT, INTERNAL_ERROR})
+# Что делать после отказа с таким кодом — к тексту сервера.
+_HINTS = {
+    MISSING_REQUIRED_CLIENT_CAPABILITY: "сервер требует подтверждения на своей стороне, а Jericho его пока не показывает — "
+                                        "сделай это в самом сервисе",
+}
+_SAID_CHARS = 500
 
 Connect = Callable[[], AbstractAsyncContextManager[Client]]
 
@@ -33,21 +45,30 @@ def http_client(url: str, token: Callable[[], str | None]) -> Connect:
     @asynccontextmanager
     async def connect() -> AsyncIterator[Client]:
         secret = await anyio.to_thread.run_sync(token, abandon_on_cancel=True)
-        refused: list[int] = []
+        refusals: list[tuple[int, str]] = []
 
         async def note(response: httpx2.Response) -> None:
-            if response.status_code in _REFUSED:       # SDK превращает статус в безликую ошибку — помним его сами
-                refused.append(response.status_code)
+            """SDK превращает ответ 4xx в безликое «Server returned an error response» и выбрасывает тело, а в нём сервер
+            говорит, что делать (Google: «Calendar MCP API … disabled. Enable it by visiting …», 06.12.2026) — помним сами."""
+            if response.request.method == "POST" and 400 <= response.status_code < 500:     # GET — фоновый поток, 405 там норма
+                refusals.append((response.status_code, await _said(response)))
 
         headers = {"Authorization": f"Bearer {secret}"} if secret else {}
         async with httpx2.AsyncClient(headers=headers, event_hooks={"response": [note]}) as http, AsyncExitStack() as stack:
             try:
                 client = await stack.enter_async_context(Client(streamable_http_client(url, http_client=http)))
             except Exception as error:
-                if refused:
-                    raise McpUnavailable(f"сервер отказал в доступе ({refused[0]}): проверь токен — `mcp-client token`") from error
+                if refused := [item for item in refusals if item[0] in _REFUSED]:
+                    status, said = refused[0]
+                    raise McpUnavailable(f"сервер отказал в доступе ({status}): {said or 'проверь токен — `mcp-client token`'}") from error
                 raise
-            yield client
+            try:
+                yield client
+            except MCPError as error:
+                if refusals and error.code not in (CONNECTION_CLOSED, REQUEST_TIMEOUT):     # обрыв и срок — исход неизвестен
+                    status, said = refusals[-1]
+                    raise McpRejected(f"сервер отказал ({status}): {said or error.message}") from error
+                raise
 
     return connect
 
@@ -101,15 +122,39 @@ async def _all_tools(client: Client) -> list[McpRemoteTool]:
 
 
 def _classified(error: Exception, sent: bool) -> Exception:
-    """Ошибка SDK — в один из двух исходов. anyio складывает ошибки задач в группу: смотрим на первую настоящую."""
+    """Ошибка SDK — в один из трёх исходов: не дошло, отказ сервера, неизвестно. anyio складывает ошибки задач в группу:
+    смотрим на первую настоящую. Ошибка JSON-RPC — ответ сервера, вызов не выполнен, даже если запрос ушёл (06.12.2026:
+    отказ Google −32021 «нужно подтверждение» выглядел как «неизвестно, сделано ли — не повторяй»)."""
     leaf = _leaf(error)
     if isinstance(leaf, McpUnavailable | McpOutcomeUnknown):
         return leaf
+    if isinstance(leaf, MCPError) and leaf.code not in _NO_VERDICT:
+        hint = _HINTS.get(leaf.code)
+        return McpRejected(f"сервер отказал ({leaf.code}): {leaf.message}" + (f" — {hint}" if hint else ""))
     if sent:
         return McpOutcomeUnknown("timeout" if isinstance(leaf, TimeoutError) else type(leaf).__name__)
     if isinstance(leaf, TimeoutError):
         return McpUnavailable("сервер не ответил вовремя — вызов не отправлен")
     return McpUnavailable(f"сервер не ответил как MCP ({type(leaf).__name__}): проверь адрес и что сервер запущен")
+
+
+async def _said(response: httpx2.Response) -> str:
+    """Что сервер сказал в теле отказа: сообщение ошибки JSON-RPC или текст результата с ошибкой (так отвечает Google на
+    403). Тело читается только у JSON: поток событий (SSE) читать здесь нельзя — его разбирает SDK."""
+    if not response.headers.get("content-type", "").lower().startswith("application/json"):
+        return ""
+    try:
+        data = json.loads(await response.aread())
+    except (httpx2.HTTPError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    error, result = data.get("error"), data.get("result")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return error["message"][:_SAID_CHARS]
+    content = result.get("content") if isinstance(result, dict) else None
+    texts = [part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str)] if isinstance(content, list) else []
+    return " ".join(texts)[:_SAID_CHARS]
 
 
 def _leaf(error: BaseException) -> BaseException:

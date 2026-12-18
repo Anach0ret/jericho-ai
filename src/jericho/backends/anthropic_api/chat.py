@@ -20,15 +20,24 @@ from anthropic.types import (
 
 from jericho.backends.tool_loop.entities import CallAnswer, ModelTurn, ToolCall, ToolSpec, Usage
 from jericho.backends.tool_loop.key import EnvironmentKey
-from jericho.core.agent.protocols import AgentBackendError, ModelUnavailable
+from jericho.core.agent.entities import SwitchReason
+from jericho.core.agent.protocols import AgentBackendError, ModelTimeout, ModelUnavailable
 
 
 class AnthropicChat:
     """История сообщений в формате Messages API. Промпт и список ручек кешируются: от хода к ходу они те же."""
 
     _CACHE: ClassVar[CacheControlEphemeralParam] = {"type": "ephemeral"}
-    # Лимит (429), перегрузка (529) и сбой на стороне API (5xx): другой бэкенд может справиться — `ModelUnavailable`.
-    _UNAVAILABLE = (anthropic.RateLimitError, anthropic.OverloadedError, anthropic.ServiceUnavailableError, anthropic.InternalServerError)
+    # Лимит (429), перегрузка (529), сбой на стороне API (5xx), нет связи: другой бэкенд может справиться —
+    # `ModelUnavailable` с причиной. Порядок важен: таймаут — подкласс ошибки соединения.
+    _REASONS: ClassVar[tuple[tuple[type[anthropic.AnthropicError], SwitchReason], ...]] = (
+        (anthropic.RateLimitError, SwitchReason.LIMIT),
+        (anthropic.OverloadedError, SwitchReason.OVERLOADED),
+        (anthropic.ServiceUnavailableError, SwitchReason.OVERLOADED),
+        (anthropic.InternalServerError, SwitchReason.OVERLOADED),
+        (anthropic.APITimeoutError, SwitchReason.NO_ANSWER),
+        (anthropic.APIConnectionError, SwitchReason.NO_CONNECTION),
+    )
 
     def __init__(self, client: anthropic.Anthropic, model: str, max_tokens: int, system_prompt: str, phrase: str, tools: Sequence[ToolSpec]) -> None:
         self._client = client
@@ -53,15 +62,23 @@ class AnthropicChat:
                 messages=self._messages,
                 timeout=timeout,
             )
-        except self._UNAVAILABLE as error:
-            raise ModelUnavailable(f"Anthropic API: {error}") from error
         except anthropic.AnthropicError as error:
-            raise AgentBackendError(f"Anthropic API: {error}") from error
+            raise self._failure(error) from error
         self._messages.append({"role": "assistant", "content": [self._echo(block) for block in response.content]})
         calls = tuple(self._call(block.id, block.name, block.input) for block in response.content if block.type == "tool_use")
         text = "".join(block.text for block in response.content if block.type == "text")
         usage = response.usage
         return ModelTurn(calls, text, Usage(usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens or 0))
+
+    @classmethod
+    def _failure(cls, error: anthropic.AnthropicError) -> AgentBackendError:
+        """Ход ждал весь остаток срока фразы: молчание — это вышедший срок, а не повод звать запасной бэкенд."""
+        reason = next((reason for kind, reason in cls._REASONS if isinstance(error, kind)), None)
+        if reason is None:
+            return AgentBackendError(f"Anthropic API: {error}")
+        if reason is SwitchReason.NO_ANSWER:
+            return ModelTimeout(f"Anthropic API: {error}")
+        return ModelUnavailable(f"Anthropic API: {error}", reason)
 
     @staticmethod
     def _echo(block: ContentBlock) -> ContentBlockParam:
@@ -104,11 +121,14 @@ class AnthropicChat:
 class AnthropicModel:
     """Модель Anthropic по ключу. Клиент создаётся при первом поручении: без ключа ассистент всё равно собирается."""
 
-    def __init__(self, model: str, max_tokens: int, key: EnvironmentKey, client: Callable[[str], anthropic.Anthropic] | None = None) -> None:
+    def __init__(
+        self, model: str, max_tokens: int, key: EnvironmentKey, client: Callable[[str], anthropic.Anthropic] | None = None,
+        *, max_retries: int = 2,
+    ) -> None:
         self._model = model
         self._max_tokens = max_tokens
         self._key = key
-        self._make_client = client or (lambda api_key: anthropic.Anthropic(api_key=api_key, max_retries=2))
+        self._make_client = client or (lambda api_key: anthropic.Anthropic(api_key=api_key, max_retries=max_retries))
         self._client: anthropic.Anthropic | None = None
 
     @property

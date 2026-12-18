@@ -123,12 +123,16 @@ class AnswerWithoutModel:
     ровно тот вызов, о котором спрашивали (как ручка `confirm()`). Это экономит модели два хода.
 
     Без `confirm` ответ только слышится — одобряет вопрос, — а выполняет его модель своим `confirm()`.
+    `continues` — выполненный вызов помечается «продолжить»: остаток просьбы доделывает модель (`HandlePhrase`).
     """
 
-    def __init__(self, consent: PhraseConsent, confirm: Callable[[], ToolResult] | None = None, wording: Wording = RUSSIAN) -> None:
+    def __init__(
+        self, consent: PhraseConsent, confirm: Callable[[], ToolResult] | None = None, wording: Wording = RUSSIAN, continues: bool = False,
+    ) -> None:
         self._consent = consent
         self._confirm = confirm
         self._wording = wording
+        self._continues = continues
 
     def hear(self, phrase: str, question: str = "") -> Heard:
         return self._consent.hear(phrase, question)
@@ -152,7 +156,7 @@ class AnswerWithoutModel:
         if result.ok:
             detail = result.data.get("detail")
             done = f"{heard.question[:1].upper()}{heard.question[1:]} — {detail}" if isinstance(detail, str) and detail else self._wording.done.format(question=heard.question)
-            return Outcome(AgentReply(ReplyStatus.DONE, done), {"without_model": True, "confirmed": result.data.get("confirmed")})
+            return Outcome(AgentReply(ReplyStatus.DONE, done), {"without_model": True, "confirmed": result.data.get("confirmed"), "continues": self._continues})
         reason = result.data.get("changed") or result.data.get("detail") or result.error     # словами, если отказ объяснил
         refused = self._wording.not_done.format(question=heard.question, reason=reason)
         return Outcome(AgentReply(ReplyStatus.REFUSED, refused), {"without_model": True, "error": result.error})

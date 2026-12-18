@@ -20,13 +20,13 @@ class Confirm:
         return self._result
 
 
-def phrase(answer: str, confirm: Confirm | None) -> tuple[AgentReply, FakeBackend]:
+def phrase(answer: str, confirm: Confirm | None, continues: bool = False, backend: FakeBackend | None = None) -> tuple[AgentReply, FakeBackend]:
     """Вопрос задан прошлой фразой (run-1), ответ — этой (run-2)."""
     store = Confirmations()
     ConfirmationGate(store, "run-1").consent("restart_container", {"container": "portfolio_backend"}, QUESTION)
     gate = ConfirmationGate(store, "run-2")
-    backend = FakeBackend({"status": "done", "message": "модель ответила"})
-    handle = HandlePhrase(builder(), backend, consent=AnswerWithoutModel(PhraseConsent(gate), confirm))
+    backend = backend or FakeBackend({"status": "done", "message": "модель ответила"})
+    handle = HandlePhrase(builder(), backend, consent=AnswerWithoutModel(PhraseConsent(gate), confirm, continues=continues))
     return handle.execute(answer), backend
 
 
@@ -115,3 +115,32 @@ class TestAskedQuestion:
                              question=AskedQuestion(ConfirmationGate(Confirmations(), "run-1"))).execute("пройди тест")
 
         assert reply.options == ("Урок 2", "Урок 6")
+
+
+class TestContinueAfterYes:
+    """06.12.2026: «создай папку, потом удали» — после «да» код выполнил создание и ответил сам; удаление терялось.
+    Теперь выполненное «да» доводит модель: подтверждённое не повторяет, остаток просьбы делает."""
+
+    def test_model_goes_on_and_knows_the_step_is_done(self) -> None:
+        confirm = Confirm(ToolResult.success(detail="запущено в фоне", confirmed="restart_container"))
+
+        reply, backend = phrase("да", confirm, continues=True)
+
+        assert confirm.calls == 1 and len(backend.asked) == 1 and reply.message == "модель ответила"
+        _, message = backend.asked[0]
+        assert "уже выполнено кодом" in message and "запущено в фоне" in message
+
+    def test_model_failure_keeps_the_answer_of_the_code(self) -> None:
+        """Действие выполнено — ответ об этом не теряется, даже если модель не ответила."""
+        confirm = Confirm(ToolResult.success(detail="запущено в фоне"))
+
+        reply, _ = phrase("да", confirm, continues=True, backend=FakeBackend(error="лимит"))
+
+        assert reply == AgentReply(ReplyStatus.DONE, "Перезапустить контейнер portfolio_backend — запущено в фоне")
+
+    def test_refused_or_declined_call_does_not_wake_the_model(self) -> None:
+        refused, refused_backend = phrase("да", Confirm(ToolResult.failure("not_found", detail="нет")), continues=True)
+        declined, declined_backend = phrase("нет", Confirm(ToolResult.success()), continues=True)
+
+        assert (refused_backend.asked, declined_backend.asked) == ([], [])
+        assert (refused.status, declined.status) == (ReplyStatus.REFUSED, ReplyStatus.DONE)

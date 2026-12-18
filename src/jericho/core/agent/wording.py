@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+from jericho.core.agent.entities import ModelSwitch
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,10 +31,42 @@ class Wording:
     asks: str                # {question} — сам вопрос «да?»: его текст ставит код, а не модель
     asked_again: str         # «да» было, но с тех пор всё изменилось — вопрос задан заново
     stale: str               # кнопка под вопросом, который уже сменился, снят или истёк
+    after_yes: str           # {done} — модели после «да», выполненного кодом: продолжить просьбу, не повторяя сделанного
     reply_language: str = ""     # строка для модели; пусто — язык промпта
+    # Ответила запасная модель (с 0.83.0): {next} — кто ответил, {failed} — кто и почему не ответил («A молчала 30 с, B …»).
+    switched: str = "Answered by the spare model {next}: {failed}."
+    # Причина по `SwitchReason`; {seconds} — сколько ждали ответа. Причины нет в словаре — пишется её код.
+    switch_reasons: Mapping[str, str] = field(default_factory=lambda: dict(_ENGLISH_REASONS))
+
+    def switch_note(self, switches: Sequence[ModelSwitch]) -> str:
+        """Строка пользователю о запасной модели; переходов не было — пусто."""
+        if not switches:
+            return ""
+        failed = ", ".join(f"{switch.model} {self._why(switch)}" for switch in switches)
+        return self.switched.format(next=switches[-1].next, failed=failed)
+
+    def _why(self, switch: ModelSwitch) -> str:
+        return self.switch_reasons.get(switch.reason, str(switch.reason)).format(seconds=f"{switch.seconds:.0f}")
+
+
+_ENGLISH_REASONS = {
+    "limit": "hit its limit",
+    "overloaded": "is overloaded",
+    "unavailable": "is unavailable",
+    "no_connection": "could not be reached",
+    "no_answer": "did not answer in {seconds} s",
+}
 
 
 RUSSIAN = Wording(
+    switched="Ответила запасная модель {next}: {failed}.",
+    switch_reasons={
+        "limit": "упёрлась в лимит",
+        "overloaded": "перегружена",
+        "unavailable": "недоступна",
+        "no_connection": "недоступна по сети",
+        "no_answer": "не ответила за {seconds} с",
+    },
     yes="Да",
     no="Нет",
     failure="Не получилось обратиться к модели — подробности в журнале",
@@ -49,6 +84,10 @@ RUSSIAN = Wording(
     asks="{question}? Да или нет.",
     asked_again="С прошлого вопроса всё изменилось — спрашиваю заново, пока ничего не сделано.",
     stale="Этот вопрос уже не ждёт ответа: на него ответили, его сменил другой или он истёк. Ничего не сделано.",
+    after_yes=(
+        "[Пользователь ответил «да», и подтверждённое действие уже выполнено кодом — не повторяй его и не вызывай confirm(). "
+        "Итог: {done}. Если в исходной просьбе остались ещё шаги — продолжай их; если нет — коротко скажи, что сделано.]"
+    ),
 )
 
 ENGLISH = Wording(
@@ -69,6 +108,10 @@ ENGLISH = Wording(
     asks="{question}? Yes or no.",
     asked_again="Things have changed since the question — asking again, nothing has been done yet.",
     stale="That question is no longer waiting: it was answered, replaced by another or has expired. Nothing was done.",
+    after_yes=(
+        "[The user said yes and the confirmed action has already been carried out by code — do not repeat it or call "
+        "confirm(). Result: {done}. If the original request has steps left, go on with them; if not, say briefly what was done.]"
+    ),
     reply_language="Answer the user in English, whatever the language of these instructions.",
 )
 

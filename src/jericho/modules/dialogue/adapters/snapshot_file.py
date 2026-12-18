@@ -38,7 +38,7 @@ class JsonSnapshotStore:
         return [
             Snapshot(
                 record["id"], record["user"], datetime.fromisoformat(record["time"]), record["kind"], record["source"],
-                Coverage(record["coverage"]["taken"], record["coverage"]["unit"], record["coverage"].get("total")),
+                Coverage.from_dict(record["coverage"]),
                 ResultLabels(record["labels"]["private"], record["labels"]["local"], tuple(record["labels"]["foreign"])),
                 record["data"], record["whole"], tuple(record["runs"]),
             )

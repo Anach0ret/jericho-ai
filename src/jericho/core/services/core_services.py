@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from jericho.core.models.access import ModelAccess
 from jericho.core.services.clock import Clock
 from jericho.core.services.confirmation import ConfirmationGate
 from jericho.core.services.foreign import ForeignText
@@ -31,3 +32,4 @@ class CoreServices:
     own_paths: OwnPaths = field(default_factory=OwnPaths)       # папки самого ассистента: файловые ручки их не трогают (после `user`: позиционный вызов не сдвигается)
     facts: RunFacts = field(default_factory=RunFacts)           # данные события для уведомления по итогам запуска (окно, фильтры)
     errand: str = ""                   # чьей задачи эта попытка (`JERICHO_ERRAND`, с 0.72.0); пусто — без задач
+    models: ModelAccess = field(default_factory=ModelAccess)   # отдельные вопросы по схеме, без инструментов

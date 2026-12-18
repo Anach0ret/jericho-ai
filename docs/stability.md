@@ -16,12 +16,20 @@
 | Ручка | `Tool`, `ToolRequest`, `ToolResult`, `ToolRefusal`, `ToolDescription`, `ToolImage`, `ToolCall`, `CallHandler`, `Risk`, `Approval`, `NEEDS_CONFIRM`, `require_consent`, `ConfirmationGate`; прочитанный материал и метки выдачи — `Material`, `Coverage`, `ResultLabels` (`ToolResult.reading`, `ToolResult.labelled`, с 0.69.0) |
 | Белый список команд | `Allowlist`, `AllowlistTool`, `CommandRule`, `CommandConsole`, `RunnerConsole` |
 | Службы ядра | `CommandRunner`, `CommandError`, `ForeignText`, `Clock`, `Paths`, `SecretStore`, `MemorySecretStore`, `SecretError`, `PortError`, `RunFacts` (данные события для уведомления, с 0.65.0), `SentLog` (журнал отправленного, с 0.65.0), `Trail` (след поручения для уведомления, с 0.65.0) |
-| Клиент MCP-серверов | `McpServer`, `McpToolRule`, `GoogleLogin` (с 0.78.0), `McpAccess` (с 0.79.0: общий Google-вход и продление для кода проектов), `mcp_connection`, `McpConnection`, `McpReply`, `McpRemoteTool`, `McpUnavailable`, `McpOutcomeUnknown` — службе проекта сервер нужен без ручек модели (с 0.77.0; SDK — extra `mcp-client`) |
+| Вопрос модели по схеме | `ModelAccess`, `ModelCallError` (с 0.80.0): служба `CoreServices.models`, отдельные вопросы без инструментов Jericho; договор — `docs/models.md` |
+| Клиент MCP-серверов | `McpServer`, `McpToolRule`, `GoogleLogin` (с 0.78.0), `McpAccess` (с 0.79.0: общий Google-вход и продление для кода проектов), `mcp_connection`, `McpConnection`, `McpReply`, `McpRemoteTool`, `McpUnavailable`, `McpRejected` (с 0.81.0: сервер отказал, ничего не сделано; подкласс `McpUnavailable`), `McpOutcomeUnknown` — службе проекта сервер нужен без ручек модели (с 0.77.0; SDK — extra `mcp-client`) |
 | Ответ и вывод | `AgentReply`, `ReplyStatus`, `Output`, `output_for` |
 | Настройки | `Settings`, `SettingsSection`, `AgentSettings`, `OutputSettings`, `CommandLine`, `ExpandedPath` |
 
 Новые поля публичных классов-данных (как `CoreServices`) добавляются **в конец**: позиционный вызов
 прежней версии не меняет смысла (ревью 07.11.2026).
+
+### Отдельные вопросы модели
+
+`CoreServices.models.ask` принимает класс формы и возвращает проверенный экземпляр. У `ModelCallError` с 0.80.1
+коды: `not_configured`, `unknown_model`, `timeout`, `unavailable`, `backend_failed`, `invalid_answer`;
+`unavailable` означает отказ из-за недоступности или лимита, автоматического повтора нет. Безопасное событие
+`model_call` содержит исход и доступные служебные счётчики, без исходных текстов. Полный договор — `docs/models.md`.
 
 ### Имена `jericho.core.testing`
 
@@ -47,7 +55,7 @@
 ### Договор ручки
 
 Атрибуты `Tool` (`name`, `description`, `request_type`, `risk`, `approval`, `service`, `private`, `outbound`,
-`local`, `proves`, `relays` — с 0.62.0, `journal_safe` — с 0.69.0), метод `private_in(result)` (с 0.59.0), скрытые поля запроса
+`local`, `proves`, `relays` — с 0.62.0, `journal_safe` — с 0.69.0, `realm` — с 0.81.0), метод `private_in(result)` (с 0.59.0), скрытые поля запроса
 `ToolRequest.masked` (с 0.68.0) и что за ними обещано — `docs/tools.md`. Отказы каркаса и их коды: `invalid_parameters`,
 `needs_confirm`, `nobody_to_ask`, `not_allowed_for_user`, `private_needs_trusted_model`, `skill_not_loaded`,
 `tool_timeout`, `tool_failed`, `phrase_deadline_passed` (с 0.64.0).
@@ -101,6 +109,16 @@
 С 0.70.0 в конце AgentReply добавлено необязательное поле `coverage: str = ""`. Его заполняет код,
 а не форма ответа модели. HandlePhrase выводит его после окончательного оформления подтверждения:
 у clarify сначала вопрос, затем покрытие, у остальных ответов — покрытие перед сообщением.
+С 0.82.0 полностью прочитанный материал в поле не попадает, если его ручка не просила подтверждения
+(`Coverage.report_whole`, необязательное поле в конце, по умолчанию `False`); неполное попадает всегда.
+
+### Строка о запасной модели
+
+С 0.83.0 в конце `AgentReply` добавлено необязательное поле `switched: str = ""`. Его заполняет код, а не модель:
+ответила запасная модель или бэкенд — какая, вместо какой и почему (`Wording.switched`, `Wording.switch_reasons`).
+HandlePhrase выводит её последней строкой сообщения. `ModelUnavailable` получил необязательные `reason` и
+`seconds`; в разделе `openai_api` — настройка `model_wait` (с, по умолчанию 30). Правило переключения —
+`docs/backends.md` «Запасные модели и бэкенды: одно правило».
 
 ### Имя поручения в ответе
 

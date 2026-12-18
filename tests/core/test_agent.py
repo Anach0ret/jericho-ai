@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from jericho.core.agent.entities import AgentReply, BackendAnswer, ReplyStatus
+from jericho.core.agent.entities import AgentReply, BackendAnswer, ModelSwitch, ReplyStatus, SwitchReason
 from jericho.core.agent.handle_phrase import HandlePhrase
 from jericho.core.agent.model_reply import ModelReply
 from jericho.core.agent.protocols import ModelTimeout
 from jericho.core.agent.task import Outcome, Task, TaskHandler
-from jericho.core.agent.wording import RUSSIAN
+from jericho.core.agent.wording import ENGLISH, RUSSIAN
 from jericho.core.prompting.adapters.markdown_files import MarkdownPromptSource, PromptSectionError, section_file
 from jericho.core.prompting.entities import Skill
 from jericho.core.testing import FakeBackend, builder
@@ -162,6 +162,48 @@ class TestTaskLayers:
 
         assert HandlePhrase(builder(), fake).execute("открой") == AgentReply(ReplyStatus.DONE, "Готово")
         assert fake.asked[0][1] == "открой"
+
+
+class SwitchedBackend(FakeBackend):
+    """Ответила запасная модель: основная молчала свою долю срока."""
+
+    SWITCHES = (ModelSwitch("gemini-3.6-flash", "gemini-3.5-flash-lite", SwitchReason.NO_ANSWER, 30),)
+
+    def ask(self, system_prompt: str, phrase: str) -> BackendAnswer:
+        return replace(super().ask(system_prompt, phrase), switches=self.SWITCHES)
+
+
+class TestSpareModelIsAnnounced:
+    """Владелец 18.12.2026: «если не удалось подключиться к модели то сделать попытку к другой и сообщить об этом»."""
+
+    def test_user_sees_which_model_answered_instead_of_which_and_why(self) -> None:
+        reply = HandlePhrase(builder(), SwitchedBackend({"status": "done", "message": "Сервер в порядке"})).execute("как сервер?")
+
+        assert reply.message == "Сервер в порядке\nОтветила запасная модель gemini-3.5-flash-lite: gemini-3.6-flash не ответила за 30 с."
+
+    def test_switch_goes_to_the_phrase_journal(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.INFO, logger="jericho"):
+            HandlePhrase(builder(), SwitchedBackend({"status": "done", "message": "Готово"})).execute("как сервер?")
+
+        data = caplog.records[-1].data  # pyright: ignore[reportAttributeAccessIssue] — поле из extra
+        assert data["switched"] == [{"model": "gemini-3.6-flash", "next": "gemini-3.5-flash-lite", "reason": "no_answer", "seconds": 30}]
+
+    def test_question_keeps_its_text_first(self) -> None:
+        reply = HandlePhrase(builder(), SwitchedBackend({"status": "clarify", "message": "Какой сайт?"})).execute("перезапусти сайт")
+
+        assert reply.message.startswith("Какой сайт?\nОтветила запасная модель")
+
+    def test_without_switches_the_reply_is_untouched(self) -> None:
+        assert HandlePhrase(builder(), FakeBackend({"status": "done", "message": "Готово"})).execute("открой").message == "Готово"
+
+    def test_several_switches_are_named_in_order_in_english_too(self) -> None:
+        switches = (
+            ModelSwitch("flash", "flash-2", SwitchReason.LIMIT),
+            ModelSwitch("flash-2", "lite", SwitchReason.NO_CONNECTION),
+        )
+
+        assert RUSSIAN.switch_note(switches) == "Ответила запасная модель lite: flash упёрлась в лимит, flash-2 недоступна по сети."
+        assert ENGLISH.switch_note(switches) == "Answered by the spare model lite: flash hit its limit, flash-2 could not be reached."
 
 
 class TestHandlePhrase:

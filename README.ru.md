@@ -45,7 +45,7 @@ Jericho — каркас, а не готовая программа: кажды�
 (имя `jericho` в PyPI занято другим пакетом).
 
 ```bash
-uvx --from git+https://github.com/Anach0ret/jericho-ai@v0.79.3 jericho startproject my-assistant
+uvx --from git+https://github.com/Anach0ret/jericho-ai@v0.83.0 jericho startproject my-assistant
 cd my-assistant
 uv sync
 uv run my_assistant ask "привет"      # бэкенд «сценарий»: без модели и без ключа
@@ -186,6 +186,7 @@ class Base(Settings):
 - **Первый ассистент — пошагово:** [docs/first-assistant.md](docs/first-assistant.md)
 - **Модель безопасности:** [docs/security.md](docs/security.md) · **где что решено:** [docs/decisions.md](docs/decisions.md)
 - **Что публично и как меняются версии:** [docs/stability.md](docs/stability.md)
+- Отдельные вопросы модели из навыков и служб — [docs/models.md](docs/models.md)
 - Договор ручки — [docs/tools.md](docs/tools.md) · правила структуры — [docs/checks.md](docs/checks.md) ·
   бэкенды — [docs/backends.md](docs/backends.md) · проверочные фразы — [docs/evals.md](docs/evals.md) ·
   задачи без человека — [docs/tasks.md](docs/tasks.md) · поручения через бота — [docs/inbox.md](docs/inbox.md)

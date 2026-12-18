@@ -13,8 +13,9 @@ from jericho.core.errors import PortError
 from jericho.core.journal.run_trail import Trail
 from jericho.core.management.base import Command
 from jericho.core.mcp.access import McpAccess
-from jericho.core.mcp.connection import McpConnection, McpOutcomeUnknown, McpRemoteTool, McpReply, McpUnavailable, mcp_connection
+from jericho.core.mcp.connection import McpConnection, McpOutcomeUnknown, McpRejected, McpRemoteTool, McpReply, McpUnavailable, mcp_connection
 from jericho.core.mcp.settings import GoogleLogin, McpServer, McpToolRule
+from jericho.core.models.access import ModelAccess, ModelCallError
 from jericho.core.prompting.protocols import PromptContext
 from jericho.core.services.clock import Clock
 from jericho.core.services.confirmation import ConfirmationGate
@@ -64,12 +65,15 @@ __all__ = [
     "McpAccess",
     "McpConnection",
     "McpOutcomeUnknown",
+    "McpRejected",
     "McpRemoteTool",
     "McpReply",
     "McpServer",
     "McpToolRule",
     "McpUnavailable",
     "MemorySecretStore",
+    "ModelAccess",
+    "ModelCallError",
     "Output",
     "OutputSettings",
     "Paths",

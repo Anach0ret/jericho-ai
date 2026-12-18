@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from jericho.core.agent.entities import ModelSwitch
 from jericho.core.tools.result import ToolImage
 
 
@@ -50,6 +51,7 @@ class ModelTurn:
     calls: tuple[ToolCall, ...] = ()
     text: str = ""
     usage: Usage = field(default_factory=Usage)
+    switches: tuple[ModelSwitch, ...] = ()   # пока ход делался, его взяла запасная модель: кто, вместо кого и почему
 
 
 @dataclass(frozen=True, slots=True)

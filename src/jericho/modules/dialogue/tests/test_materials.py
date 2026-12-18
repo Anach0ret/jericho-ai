@@ -309,6 +309,28 @@ class TestConversationMaterial:
         result = HandlePhrase(builder(), backend, [Conversation(Memory(), readings=RunReadings(shelf, "answer", "alice"), coverage=ReadCoverages(coverage_journal, "answer", "alice"))]).execute("сводка")
         assert "147 из 147 сообщ." in result.message and "снимок сохранён не полностью" in result.message
 
+    def test_fully_read_material_adds_no_coverage_line(self, coverage_journal: JsonLinesLogReader) -> None:
+        ReadReceipt("ctx-page", Coverage(4790, "знаков", 4790), True).record("answer", "alice")
+        assert ReadCoverages(coverage_journal, "answer", "alice")() == ""
+
+    def test_only_incomplete_readings_are_named(self, coverage_journal: JsonLinesLogReader) -> None:
+        ReadReceipt("ctx-whole", Coverage(4790, "знаков", 4790), True).record("answer", "alice")
+        ReadReceipt("ctx-part", Coverage(6000, "знаков", 24478), True).record("answer", "alice")
+        ReadReceipt("ctx-unknown", Coverage(30, "сообщ."), True).record("answer", "alice")
+        assert ReadCoverages(coverage_journal, "answer", "alice")() == "Покрытие выборки: 6000 из 24478 знаков; 30 сообщ. (всего неизвестно)"
+
+    def test_tool_may_ask_to_confirm_a_complete_selection(self, coverage_journal: JsonLinesLogReader) -> None:
+        ReadReceipt("ctx-page", Coverage(4790, "знаков", 4790), True).record("answer", "alice")
+        ReadReceipt("ctx-chat", Coverage(147, "сообщ.", 147, report_whole=True), True).record("answer", "alice")
+        assert ReadCoverages(coverage_journal, "answer", "alice")() == "Покрытие выборки: 147 из 147 сообщ."
+
+    def test_snapshot_keeps_the_wish_to_confirm_complete_reading(self, tmp_path: Path) -> None:
+        shelf = shelf_at(tmp_path)
+        shelf.keep("answer", "alice", Material("чат", "chat", Coverage(147, "сообщ.", 147, report_whole=True)), ResultLabels(), {"text": "я"})
+        reopened = shelf_at(tmp_path)
+        snapshot, = reopened.alive(reopened.of_run("answer", "alice"), "alice")
+        assert snapshot.coverage == Coverage(147, "сообщ.", 147, report_whole=True)
+
     def test_followup_uses_snapshot_after_a_summary_without_the_evidence(self, tmp_path: Path) -> None:
         shelf, memory = shelf_at(tmp_path), Memory()
         first_dispatch = dispatcher(shelf)

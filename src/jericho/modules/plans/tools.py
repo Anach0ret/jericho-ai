@@ -120,7 +120,7 @@ class MarkStepRequest(ToolRequest):
             "(окно сайта); skipped — пользователь сказал пропустить; failed — не вышло; pending — вернуть в несделанные."
         ),
     )
-    outcome: str = Field(default="", max_length=200, description="Коротко: что вышло или почему нет.")
+    outcome: str = Field(default="", max_length=500, description="Коротко, до 500 знаков: что вышло или почему нет.")
     plan: str | None = Field(default=None, description="id плана; не указан — тот, что идёт сейчас.")
 
 

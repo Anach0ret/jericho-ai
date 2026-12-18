@@ -52,3 +52,19 @@ def test_builtin_web_search_makes_the_whole_phrase_foreign() -> None:
     BackendLoader().load(WithSearch().agent.backend).ready(services)
 
     assert foreign.sources == {"web_search"}
+
+
+def test_plain_question_does_not_claim_to_have_read_the_disabled_web() -> None:
+    from dataclasses import replace
+
+    from jericho.backends.claude_cli.settings import ClaudeSettings
+    from jericho.core.services.foreign import ForeignText
+
+    class WithSearch(Settings):
+        agent: AgentSettings = AgentSettings(backend="jericho.backends.claude_cli")
+        claude_cli: ClaudeSettings = ClaudeSettings(builtin_tools=("WebSearch",))
+
+    foreign = ForeignText()
+    BackendLoader().load(WithSearch().agent.backend).ready(replace(services(WithSearch()), plain=True, foreign=foreign))
+
+    assert not foreign.sources

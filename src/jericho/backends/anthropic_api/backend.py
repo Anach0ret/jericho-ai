@@ -13,5 +13,5 @@ class AnthropicApi(ToolLoopBackend[AnthropicSettings]):
     name = "anthropic_api"
     settings_class = AnthropicSettings
 
-    def model(self, settings: AnthropicSettings, key: EnvironmentKey) -> ChatModel:
-        return AnthropicModel(settings.model, settings.max_tokens, key)
+    def model(self, settings: AnthropicSettings, key: EnvironmentKey, *, max_retries: int = 2) -> ChatModel:
+        return AnthropicModel(settings.model, settings.max_tokens, key, max_retries=max_retries)

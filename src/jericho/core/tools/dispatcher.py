@@ -138,7 +138,7 @@ class ToolDispatcher:
         if self._policy is not None:
             self._policy.release(labels)
         if call.tool.private or labels.private:
-            call.session.read_private()
+            call.session.read_private(call.tool.realm)
         if call.tool.local or labels.local:
             call.session.read_local()
 

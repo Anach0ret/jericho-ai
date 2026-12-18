@@ -23,7 +23,9 @@ class ToolLoopBackend[SettingsT: ApiModelSettings](BackendConfig):
     def ready(self, services: BackendServices) -> None:
         # Параметр типа в ClassVar недопустим: что раздел того самого класса, держит объявление наследника.
         settings = cast(SettingsT, services.settings.section(self.name, self.settings_class or ApiModelSettings))
-        model = self.model(settings, EnvironmentKey(settings.api_key_env, os.environ, settings.api_key_file))
+        # SDK повторяет запрос с тем же сетевым таймаутом и своим backoff: у отдельного вопроса это умножало
+        # срок. plain-вызов оставляет повторы общему циклу, который перед каждым ходом проверяет остаток.
+        model = self.model(settings, EnvironmentKey(settings.api_key_env, os.environ, settings.api_key_file), max_retries=0 if services.plain else 2)
         try:
             self._loop = ToolLoop(
                 model, services.tools, services.dispatcher, services.reply_schema,
@@ -37,4 +39,4 @@ class ToolLoopBackend[SettingsT: ApiModelSettings](BackendConfig):
         return self._loop
 
     @abstractmethod
-    def model(self, settings: SettingsT, key: EnvironmentKey) -> ChatModel: ...
+    def model(self, settings: SettingsT, key: EnvironmentKey, *, max_retries: int = 2) -> ChatModel: ...

@@ -163,7 +163,7 @@ class TestOutboundAfterPrivateData:
         assert dispatcher.call(ReadChat(), {}).ok
         result = dispatcher.call(OpenUrl(), {})
 
-        assert result.error == "needs_confirm" and "личная переписка" in str(result.data)
+        assert result.error == "needs_confirm" and "личные данные" in str(result.data)
 
     def test_effect_question_says_private_data_was_read(self) -> None:
         """Отправка, которую спрашивает каркас (EFFECT, ASK), — с той же пометкой: что уйдёт после чтения переписки."""
@@ -172,7 +172,7 @@ class TestOutboundAfterPrivateData:
         dispatcher.call(ReadChat(), {})
         result = dispatcher.call(Mail(), {})
 
-        assert result.error == "needs_confirm" and "личная переписка" in str(result.data)
+        assert result.error == "needs_confirm" and "личные данные" in str(result.data)
 
     def test_without_a_person_it_is_refused(self) -> None:
         dispatcher = self.dispatcher(attended=False)
@@ -180,6 +180,68 @@ class TestOutboundAfterPrivateData:
         dispatcher.call(ReadChat(), {})
 
         assert dispatcher.call(OpenUrl(), {}).error == RiskPolicy.NOBODY_TO_ASK
+
+
+class ReadDrive(ReadChat):
+    name = "drive_read"
+    realm = "mcp:drive"
+
+
+class SearchDrive(OpenUrl):
+    name = "drive_search"
+    risk = Risk.READ
+    realm = "mcp:drive"
+
+
+class TrashOnDrive(OpenUrl):
+    name = "drive_trash"
+    risk = Risk.EFFECT
+    realm = "mcp:drive"
+
+
+class SearchCalendar(OpenUrl):
+    name = "calendar_search"
+    risk = Risk.READ
+    realm = "mcp:calendar"
+
+
+class TestPrivateDataBackToItsService:
+    """06.12.2026: после ответа Диска поиск по тому же Диску спрашивал «да». Данные, которые уходят в тот же сервис,
+    откуда пришли, наружу не выносятся; в другой сервис или после данных без названного источника — как прежде."""
+
+    def dispatcher(self) -> ToolDispatcher:
+        policy = RiskPolicy(ConfirmationGate(Confirmations(), "run-1", attended=True), active=ActiveBackend("claude_cli", "claude_cli"))
+        return ToolDispatcher((Refusals,), policy=policy)
+
+    def test_same_service_gets_its_data_back_without_yes(self) -> None:
+        dispatcher = self.dispatcher()
+
+        dispatcher.call(ReadDrive(), {})
+
+        assert dispatcher.call(SearchDrive(), {}).ok
+
+    def test_another_service_still_needs_yes(self) -> None:
+        dispatcher = self.dispatcher()
+
+        dispatcher.call(ReadDrive(), {})
+
+        assert dispatcher.call(SearchCalendar(), {}).error == "needs_confirm"
+
+    def test_data_of_an_unnamed_source_in_the_phrase_needs_yes(self) -> None:
+        dispatcher = self.dispatcher()
+
+        dispatcher.call(ReadChat(), {})
+        dispatcher.call(ReadDrive(), {})
+
+        assert dispatcher.call(SearchDrive(), {}).error == "needs_confirm"
+
+    def test_effect_on_the_same_service_asks_without_the_private_note(self) -> None:
+        dispatcher = self.dispatcher()
+
+        dispatcher.call(ReadDrive(), {})
+        result = dispatcher.call(TrashOnDrive(), {})
+
+        assert result.error == "needs_confirm" and "личные данные" not in str(result.data)
 
 
 class ReadFile(Tool[ToolRequest]):
